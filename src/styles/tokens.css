@@ -434,10 +434,9 @@ html[data-os="windows"] {
   /* PyCharm "Islands" contract */
   --bg-frame: #26282c;
   --bg-island: #191a1c;
-  --island-gap: 6px;
-  --island-radius: 10px;
-  /* Tree horizontal inset. Together with the island gap it makes JetBrains'
-     Tree.border left/right padding: 6 + 6 = 12px (4 + 4 = 8px in compact). */
+  --island-gap: 1px;
+  --island-radius: 0px;
+  /* Tree horizontal inset; the classic layout's 1px divider replaces the island gap. */
   --tree-inset: 6px;
   --bg-stripe: var(--bg-frame);
   --bg-stripe-hover: #ffffff17;

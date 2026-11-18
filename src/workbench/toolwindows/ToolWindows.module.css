@@ -4,13 +4,6 @@
   min-height: 0;
   min-width: 0;
 }
-/* No right stripe: keep the window-edge gap the stripe would have provided. */
-.frameNoRight {
-  padding-right: var(--island-gap);
-}
-.frameNoLeft {
-  padding-left: var(--island-gap);
-}
 /*
  * Only the grid reads its track variables. Not inherited, so dragging a tool window
  * edge restyles the grid alone instead of every node in the workbench below it.
@@ -101,10 +94,12 @@
 .side > .splitGap {
   flex: none;
   height: var(--island-gap);
+  background: var(--border);
 }
 .sideRow > .splitGap {
   height: auto;
   width: var(--island-gap);
+  background: var(--border);
 }
 
 /* Islands: rounded surfaces on the frame background, separated by gaps. */
@@ -139,11 +134,13 @@
 /* The inner edge keeps the resize handle off the content (a tree's scrollbar). */
 .undocked[data-slot^="left"] {
   left: 0;
-  padding-right: var(--island-gap);
+  padding-right: var(--space-1);
+  border-right: 1px solid var(--border);
 }
 .undocked[data-slot^="right"] {
   right: 0;
-  padding-left: var(--island-gap);
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--border);
 }
 .undocked[data-slot="left"],
 .undocked[data-slot="right"] {
@@ -155,7 +152,8 @@
 }
 .undocked[data-slot^="bottom"] {
   bottom: 0;
-  padding-top: var(--island-gap);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
   height: var(--undock-size);
   width: calc(var(--undock-share) * 100% - var(--undock-gap));
 }
@@ -178,17 +176,17 @@
 }
 .undocked[data-slot^="left"] > .undockEdge {
   inset: 0 0 0 auto;
-  width: var(--island-gap);
+  width: 4px;
   cursor: col-resize;
 }
 .undocked[data-slot^="right"] > .undockEdge {
   inset: 0 auto 0 0;
-  width: var(--island-gap);
+  width: 4px;
   cursor: col-resize;
 }
 .undocked[data-slot^="bottom"] > .undockEdge {
   inset: 0 0 auto;
-  height: var(--island-gap);
+  height: 4px;
   cursor: row-resize;
 }
 .undockEdge:focus-visible {
@@ -199,6 +197,7 @@
 .gap {
   position: relative;
   outline: none;
+  background: var(--border);
 }
 .gap[data-gap="left"] {
   grid-area: gap-left;
@@ -247,7 +246,7 @@
   --stripe-button: var(--stripe-drag, var(--stripe-icon-button));
   /* Outer padding: narrower than the island gap so the side frame stays close to the status bar's height, as in IDEA. */
   --stripe-pad: var(--stripe-outer-padding);
-  width: calc(var(--stripe-button) + var(--stripe-pad) + var(--island-gap));
+  width: calc(var(--stripe-button) + var(--stripe-pad) * 2 + 1px);
   container-type: inline-size;
   flex: none;
   display: flex;
@@ -274,10 +273,10 @@
 }
 .stripeSideLeft {
   padding-left: var(--stripe-pad);
-  padding-right: var(--island-gap);
+  padding-right: calc(var(--stripe-pad) + 1px);
 }
 .stripeSideRight {
-  padding-left: var(--island-gap);
+  padding-left: calc(var(--stripe-pad) + 1px);
   padding-right: var(--stripe-pad);
 }
 /* Drag the stripe's inner edge: wider shows names, narrow shows icons only. Hit area covers the stripe's gap. */
@@ -291,11 +290,11 @@
 .stripeHandle::before {
   content: "";
   position: absolute;
-  inset: 0 0 0 calc(-1 * var(--island-gap));
+  inset: 0 -2px 0 calc(-1 * var(--stripe-pad) - 1px);
   z-index: var(--z-panel);
 }
 .stripeHandleRight::before {
-  inset: 0 calc(-1 * var(--island-gap)) 0 0;
+  inset: 0 calc(-1 * var(--stripe-pad) - 1px) 0 -2px;
 }
 .stripeHandle:focus-visible::before {
   inset-block: 12px;
@@ -452,8 +451,6 @@
   padding: 0 var(--space-2);
   color: var(--fg-emphasis);
   font-size: var(--fs-chrome);
-}
-.headerTabbed {
   border-bottom: 1px solid var(--border);
 }
 .title {

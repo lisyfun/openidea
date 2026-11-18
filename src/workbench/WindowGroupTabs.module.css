@@ -5,6 +5,7 @@
   position: relative;
   padding: 0 var(--window-tabs-right, 40px) var(--island-gap) var(--window-tabs-left, 40px);
   min-width: 0;
+  box-shadow: inset 0 -1px 0 var(--border-window);
 }
 .tabs {
   display: flex;
@@ -20,7 +21,7 @@
   flex: 1 1 0;
   min-width: 0;
   box-sizing: border-box;
-  border-radius: var(--island-radius);
+  border-radius: 0;
   margin: 0 1px;
   color: var(--fg-muted);
   touch-action: none;
