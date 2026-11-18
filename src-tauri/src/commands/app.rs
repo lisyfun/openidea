@@ -106,6 +106,7 @@ pub(crate) async fn open_project(window: Window, path: PathBuf) -> IdeResult<Pro
     let project = tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().open_project(&label, &path))
         .await
         .map_err(|e| IdeError::internal(e.to_string()))??;
+    crate::windows::enter_project_window(&window);
     let info = project_info(&project);
     let _ = window.set_title(&info.display_name);
     window.state::<AppState>().sink.emit(ide_core::IdeEvent::WindowGroupsChanged);
@@ -130,6 +131,7 @@ pub async fn light_edit_open(window: Window, path: PathBuf) -> IdeResult<Setting
     let project = tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().open_light(&label, &path))
         .await
         .map_err(|e| IdeError::internal(e.to_string()))??;
+    crate::windows::enter_project_window(&window);
     Ok(project.settings.effective())
 }
 
@@ -153,7 +155,10 @@ pub async fn light_edit_open_untitled(window: Window) -> IdeResult<Settings> {
             .map_err(|e| IdeError::internal(e.to_string()))?
     };
     match result.await {
-        Ok(project) => Ok(project.settings.effective()),
+        Ok(project) => {
+            crate::windows::enter_project_window(&window);
+            Ok(project.settings.effective())
+        }
         Err(e) => {
             tracing::warn!("light_edit_open_untitled ({log_label}): {e}");
             Err(e)
@@ -185,6 +190,7 @@ pub(crate) fn close_project(window: Window) {
     crate::windows::close_auxiliary_windows(window.app_handle(), window.label());
     let _ = crate::window_groups::detach(window.app_handle(), window.label());
     state.close_project(window.label());
+    crate::windows::leave_project_window(&window);
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn(async move {
         let _ = crate::window_groups::persist(&app).await;

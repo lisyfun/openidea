@@ -759,7 +759,7 @@ function HeaderRow({
 
   return (
     <header
-      className={clsx(styles.header, tw.headerContent && styles.headerTabbed)}
+      className={styles.header}
       onDoubleClick={(e) => {
         if (!(e.target as Element).closest('button, a, input, [role="tablist"], [role="separator"]'))
           toggleMaximizeToolWindow(tw.id);
@@ -1360,10 +1360,7 @@ export function ToolWindowLayout({ editor }: { editor: ReactNode }) {
     />
   );
   return (
-    <div
-      ref={frameRef}
-      className={clsx(styles.frame, !rightStripe && styles.frameNoRight, !leftStripe && styles.frameNoLeft)}
-    >
+    <div ref={frameRef} className={styles.frame}>
       {leftStripe && stripe("left")}
       {leftStripe && stripeHandle("left")}
       <div

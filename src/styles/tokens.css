@@ -364,7 +364,8 @@ html[data-os="windows"] {
   /* StripeToolbar.Button.leftStripeIcon.padding 5,5,5,2: 5 to the window edge; on the island
      side 2 plus the island's own border inset (Island.borderWidth 6 / 2 = 3). */
   --stripe-outer-padding: 5px;
-  --stripe-inner-padding: 5px;
+  /* The classic layout adds the 1px divider inside the stripe's inner edge. */
+  --stripe-inner-padding: calc(var(--stripe-outer-padding) + 1px);
   --h-header: 40px;
   /* JBUI.CurrentTheme.ToolWindow.defaultHeaderHeight(): 41, no Islands override. */
   --h-toolwindow-header: 41px;
@@ -462,11 +463,10 @@ html[data-os="windows"] {
   /* PyCharm "Islands" contract */
   --bg-frame: #26282c;
   --bg-island: #191a1c;
-  --island-gap: 6px;
-  --island-radius: 10px;
-  /* Tree.border "4,12,4,12" left/right: the island gap sits outside the island, so the tree
-     pads the whole 12px itself (8px in compact). The top/bottom 4/2 is in ui/Tree.tsx. */
-  --tree-inset: 12px;
+  --island-gap: 1px;
+  --island-radius: 0px;
+  /* Tree horizontal inset; the classic layout's 1px divider replaces the island gap. */
+  --tree-inset: 6px;
   --bg-stripe: var(--bg-frame);
   --bg-stripe-hover: #ffffff17;
   --bg-stripe-selected: #ffffff29;
@@ -1633,7 +1633,8 @@ html[data-os="windows"] {
   --island-edge: 2px;
   --stripe-icon-button: 24px;
   --stripe-outer-padding: 4px;
-  --stripe-inner-padding: 4px;
+  /* The classic layout adds the 1px divider inside the stripe's inner edge. */
+  --stripe-inner-padding: calc(var(--stripe-outer-padding) + 1px);
   --titlebar-pad-top: 0px;
   --h-field: 24px;
   --h-button: 24px;

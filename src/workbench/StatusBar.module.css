@@ -1,4 +1,4 @@
-/* Islands: the status bar sits on the frame background, no divider. */
+/* Classic IDEA divider line above the status bar. */
 .bar {
   height: var(--h-statusbar);
   flex: none;
@@ -11,6 +11,7 @@
   white-space: nowrap;
   overflow: hidden;
   position: relative;
+  box-shadow: inset 0 1px 0 var(--border-window);
 }
 /* Widgets read as plain UI text like IDEA's, whatever their own font. */
 .item {

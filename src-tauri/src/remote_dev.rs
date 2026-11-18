@@ -851,6 +851,7 @@ pub async fn remote_connect(
     if !server_path(&root) {
         return Err(IdeError::invalid(format!("openidea-server opened an unexpected project folder: {root}")));
     }
+    crate::windows::enter_project_window(&window);
     let connection = Arc::new(Connection {
         peer,
         stopping: AtomicBool::new(false),
@@ -1413,9 +1414,17 @@ pub fn remote_cancel_connect(window: Window, state: State<'_, AppState>) {
 #[tauri::command]
 #[specta::specta]
 pub fn remote_disconnect(window: Window, state: State<'_, AppState>) {
-    state.host.mcp_reports.remove_remote(AppState::owner_window(window.label()));
-    state.remote_dev.disconnect(AppState::owner_window(window.label()));
+    let owner = AppState::owner_window(window.label());
+    state.host.mcp_reports.remove_remote(owner);
+    state.remote_dev.disconnect(owner);
     crate::window_groups::notify_changed(window.app_handle());
+    // The window is back on the Welcome screen (a cancelled or dropped connection): its frame too.
+    if state.project(owner).is_err()
+        && let Some(parent) = window.app_handle().get_webview_window(owner)
+    {
+        let parent = parent.as_ref().window();
+        crate::windows::leave_project_window(&parent);
+    }
 }
 
 /// Stops the persistent `openidea-server` daemon for this window's remote project,

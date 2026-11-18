@@ -36,6 +36,11 @@ pub const LAUNCH_EVENT: &str = "openidea://launch";
 const MAIN: &str = "main";
 const PREFIX: &str = "project-";
 const CASCADE: f64 = 28.0;
+const WELCOME_SIZE: (f64, f64) = (800.0, 600.0);
+/// The `main` window's configured size in tauri.conf.json: a project's frame by default.
+const PROJECT_SIZE: (f64, f64) = (1440.0, 900.0);
+/// `minWidth` / `minHeight` of the `main` window, kept when the frame changes size.
+const PROJECT_MIN_SIZE: (f64, f64) = (400.0, 500.0);
 const SETTINGS_SIZE: (f64, f64) = (980.0, 720.0);
 const SETTINGS_MIN_SIZE: (f64, f64) = (900.0, 700.0);
 const COMPARISON_SIZE: (f64, f64) = (1100.0, 720.0);
@@ -349,10 +354,60 @@ pub struct WindowsState {
     /// Auxiliary windows being built: commands run in parallel, so a burst of the same request
     /// (Settings pressed repeatedly) would otherwise pass the already-open check together.
     creating: Mutex<HashSet<String>>,
+    /// Project windows currently showing the small Welcome frame (`WELCOME_SIZE`).
+    welcome_windows: Mutex<HashSet<String>>,
+    /// Remembered project-mode geometry per window label, plus the most recent project geometry.
+    project_geometry: Mutex<HashMap<String, ProjectGeometry>>,
+    last_project_geometry: Mutex<Option<ProjectGeometry>>,
     /// Logical sizes remembered per [`AuxKind`] on macOS (`auxiliary-windows.json`), avoiding
     /// `tauri-plugin-window-state`'s physical-pixel scale-factor drift across mixed-DPI displays.
     #[cfg(target_os = "macos")]
     aux_geometry: Mutex<Option<HashMap<String, AuxGeometry>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ProjectGeometry {
+    #[serde(default)]
+    pub width: f64,
+    #[serde(default)]
+    pub height: f64,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+/// Remembers the project-mode size of a window between runs (`project-window.json`), so a window
+/// that last quit on the small Welcome frame still opens a project at its old size.
+const PROJECT_GEOMETRY_FILE: &str = "project-window.json";
+
+impl Default for ProjectGeometry {
+    fn default() -> Self {
+        Self { width: PROJECT_SIZE.0, height: PROJECT_SIZE.1, maximized: false }
+    }
+}
+
+impl ProjectGeometry {
+    fn is_project_sized(self) -> bool {
+        self.maximized
+            || (self.width.is_finite()
+                && self.height.is_finite()
+                && (self.width > WELCOME_SIZE.0 + 10.0 || self.height > WELCOME_SIZE.1 + 10.0))
+    }
+}
+
+/// Within a pixel: restored geometry is rounded by the platform.
+fn nearly(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1.0
+}
+
+fn resolve_project_geometry(saved: Option<ProjectGeometry>) -> ProjectGeometry {
+    let Some(g) = saved.filter(|g| g.is_project_sized()) else { return ProjectGeometry::default() };
+    // A saved frame whose one side is still the Welcome size only says so for its other side.
+    let side = |value: f64, welcome: f64, default: f64| if value > welcome + 10.0 { value } else { default };
+    ProjectGeometry {
+        width: side(g.width, WELCOME_SIZE.0, PROJECT_SIZE.0),
+        height: side(g.height, WELCOME_SIZE.1, PROJECT_SIZE.1),
+        maximized: g.maximized,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -556,6 +611,47 @@ impl WindowsState {
         self.pending(label).is_some_and(|l| l.project.is_some() || l.remote.is_some())
     }
 
+    /// Whether `label` has a pending or in-flight launch that has not completed yet.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn is_opening(&self, label: &str) -> bool {
+        self.pending(label)
+            .is_some_and(|l| l.project.is_some() || l.remote.is_some() || !l.files.is_empty() || l.diff.is_some())
+    }
+
+    /// Whether the window `label` starts directly with a project, remote connection, file or diff
+    /// rather than the small Welcome screen.
+    pub fn opens_workspace(&self, label: &str) -> bool {
+        self.pending(label)
+            .is_some_and(|l| l.project.is_some() || l.remote.is_some() || !l.files.is_empty() || l.diff.is_some())
+    }
+
+    pub(crate) fn remember_project_geometry(&self, app: &AppHandle, label: &str, geom: ProjectGeometry) {
+        if !geom.is_project_sized() {
+            return;
+        }
+        let mut resolved = resolve_project_geometry(Some(geom));
+        let mut map = self.project_geometry.lock();
+        let previous = map.get(label).copied().or(*self.last_project_geometry.lock());
+        if resolved.maximized
+            && let Some(prev) = previous
+        {
+            resolved.width = prev.width;
+            resolved.height = prev.height;
+        }
+        map.insert(label.to_owned(), resolved);
+        *self.last_project_geometry.lock() = Some(resolved);
+        drop(map);
+        save_project_geometry(app, resolved);
+    }
+
+    pub(crate) fn project_geometry_for(&self, label: &str) -> ProjectGeometry {
+        let remembered = self.project_geometry.lock().get(label).copied();
+        match remembered {
+            Some(geom) => resolve_project_geometry(Some(geom)),
+            // Nothing sampled in this run (an explicitly closed project): the last run's size.
+            None => resolve_project_geometry(*self.last_project_geometry.lock()),
+        }
+    }
     pub fn take_launch(&self, label: &str) -> Option<Launch> {
         let mut launches = self.launches.lock();
         // Lightweight windows need their launch again when their webview reloads.
@@ -610,6 +706,8 @@ impl WindowsState {
 
     pub fn forget(&self, label: &str) {
         self.close_settled(label);
+        self.welcome_windows.lock().remove(label);
+        self.project_geometry.lock().remove(label);
         {
             let mut launches = self.launches.lock();
             let mut opening = self.opening.lock();
@@ -1198,6 +1296,13 @@ fn build_project_window(app: &AppHandle, mut config: WindowConfig) -> IdeResult<
     if visible {
         config.visible = false;
     }
+    // A window that starts on the Welcome screen opens as IDEA's small welcome frame; it grows to
+    // the project size when a project opens (`enter_project_window`).
+    if app.try_state::<WindowsState>().is_some_and(|w| !w.opens_workspace(&config.label)) {
+        (config.width, config.height) = WELCOME_SIZE;
+        (config.min_width, config.min_height) = (Some(PROJECT_MIN_SIZE.0), Some(PROJECT_MIN_SIZE.1));
+        config.center = true;
+    }
     let state = app.try_state::<AppState>();
     if let Some(state) = &state {
         state.plugins.reopen_client(&config.label);
@@ -1238,6 +1343,7 @@ fn build_project_window(app: &AppHandle, mut config: WindowConfig) -> IdeResult<
     apply_zoom(app, &window);
     #[cfg(target_os = "macos")]
     align_titlebar(app, &window, app.try_state::<WindowsState>().is_some_and(|w| w.opens_project(window.label())));
+    prepare_initial_window_size(app, &window);
     // "Sync with OS" needs the OS mode, known once the window exists.
     if let Some(a) = appearance.filter(|a| plugin_frame.is_none() && (a.sync_with_os || a.theme == "system"))
         && window.theme().is_ok_and(|t| t == Theme::Dark)
@@ -3063,6 +3169,244 @@ fn suppress_webview_class_writing_tools_affordance(webview_cls: &objc2::runtime:
     }
     true
 }
+fn prepare_initial_window_size(app: &AppHandle, window: &WebviewWindow) {
+    let Some(windows) = app.try_state::<WindowsState>() else { return };
+    let label = window.label();
+    #[cfg(target_os = "macos")]
+    if JOINING_GROUP.lock().iter().any(|l| l == label) {
+        return;
+    }
+    load_saved_project_geometry(app, &windows);
+    let raw = window.as_ref().window();
+    let sampled = sample_window_geometry(&raw);
+    let opens_workspace = windows.opens_workspace(label);
+    // A restored, user-chosen size is worth remembering; a fresh window at the configured size
+    // says nothing and must not replace the remembered one.
+    if let Some(geom) = sampled.filter(|g| !nearly(g.width, PROJECT_SIZE.0) || !nearly(g.height, PROJECT_SIZE.1)) {
+        windows.remember_project_geometry(app, label, geom);
+    }
+    let target = if !opens_workspace {
+        windows.welcome_windows.lock().insert(label.to_owned());
+        Some((WELCOME_SIZE, false))
+    } else if sampled.is_some_and(|g| !g.is_project_sized()) {
+        let geom = windows.project_geometry_for(label);
+        Some(((geom.width, geom.height), geom.maximized))
+    } else {
+        None
+    };
+    let Some((size, maximized)) = target else { return };
+    fit_self_on_screen(&raw, size, PROJECT_MIN_SIZE, maximized);
+    // GTK restores its geometry when the window is mapped, after this: apply the size again once
+    // that restore has settled, or a Welcome window would open at its old project size.
+    #[cfg(target_os = "linux")]
+    {
+        let window = raw.clone();
+        std::mem::drop(tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            fit_self_on_screen(&window, size, PROJECT_MIN_SIZE, maximized);
+        }));
+    }
+}
+
+/// Reads `project-window.json` once per run, into the state's in-memory copy.
+fn load_saved_project_geometry(app: &AppHandle, state: &WindowsState) {
+    if state.last_project_geometry.lock().is_some() {
+        return;
+    }
+    let Some(dir) = ide_host::data_dirs::config_dir(&app.config().identifier).ok() else { return };
+    let saved = std::fs::read(dir.join(PROJECT_GEOMETRY_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ProjectGeometry>(&bytes).ok())
+        .filter(|g| g.is_project_sized());
+    let mut last = state.last_project_geometry.lock();
+    if last.is_none() {
+        *last = saved;
+    }
+}
+
+fn save_project_geometry(app: &AppHandle, geom: ProjectGeometry) {
+    let Ok(dir) = ide_host::data_dirs::config_dir(&app.config().identifier) else { return };
+    std::mem::drop(tauri::async_runtime::spawn_blocking(move || {
+        let path = dir.join(PROJECT_GEOMETRY_FILE);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&geom) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = ide_vfs::write_atomic(&path, &bytes);
+        }
+    }));
+}
+
+/// Expands a Welcome window (`WELCOME_SIZE`) to its project workbench size (`PROJECT_SIZE` or the
+/// user's remembered project size) when a project, remote connection or LightEdit session opens.
+/// Auxiliary windows (Settings, Diff…) are left alone.
+pub fn enter_project_window(window: &tauri::Window) {
+    if auxiliary_parent(window.label()).is_some() {
+        return;
+    }
+    let Some(state) = window.try_state::<WindowsState>() else { return };
+    if !state.welcome_windows.lock().remove(window.label()) {
+        return;
+    }
+    let geom = state.project_geometry_for(window.label());
+    fit_self_on_screen(window, (geom.width, geom.height), PROJECT_MIN_SIZE, geom.maximized);
+}
+
+/// Shrinks a project window back to the centered Welcome frame (`WELCOME_SIZE`) after remembering
+/// its project geometry for the next project opened in this session.
+pub fn leave_project_window(window: &tauri::Window) {
+    if auxiliary_parent(window.label()).is_some() {
+        return;
+    }
+    let Some(state) = window.try_state::<WindowsState>() else { return };
+    if state.quitting() {
+        return;
+    }
+    if let Some(geom) = sample_window_geometry(window) {
+        let app = window.app_handle().clone();
+        state.remember_project_geometry(&app, window.label(), geom);
+    }
+    if !state.welcome_windows.lock().insert(window.label().to_owned()) {
+        return;
+    }
+    fit_self_on_screen(window, WELCOME_SIZE, PROJECT_MIN_SIZE, false);
+}
+
+#[cfg(target_os = "macos")]
+fn sample_window_geometry(window: &tauri::Window) -> Option<ProjectGeometry> {
+    let target = window.clone();
+    let read = move || -> Option<ProjectGeometry> {
+        let _ = objc2::MainThreadMarker::new()?;
+        let win_ptr = target.ns_window().ok()?;
+        let win_ns = unsafe { &*win_ptr.cast::<objc2_app_kit::NSWindow>() };
+        let frame = win_ns.frame();
+        let content = win_ns.contentRectForFrameRect(frame);
+        let fullscreen = win_ns.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen);
+        let maximized = fullscreen || win_ns.screen().is_some_and(|s| same_cocoa_frame(frame, s.visibleFrame()));
+        Some(ProjectGeometry { width: content.size.width, height: content.size.height, maximized })
+    };
+    if objc2::MainThreadMarker::new().is_some() {
+        return read();
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(read());
+        })
+        .ok()?;
+    rx.recv_timeout(FIT_ON_MAIN_TIMEOUT).ok().flatten()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sample_window_geometry(window: &tauri::Window) -> Option<ProjectGeometry> {
+    let scale = window.scale_factor().ok()?;
+    #[cfg(target_os = "linux")]
+    let inner = crate::linux_window_state::content_size(window).ok()?;
+    #[cfg(not(target_os = "linux"))]
+    let inner = window.inner_size().ok()?;
+    let logical = inner.to_logical::<f64>(scale);
+    let maximized = window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false);
+    Some(ProjectGeometry { width: logical.width, height: logical.height, maximized })
+}
+
+#[cfg(target_os = "macos")]
+fn fit_self_on_screen(window: &tauri::Window, desired_size: (f64, f64), min_size: (f64, f64), maximized: bool) {
+    let target = window.clone();
+    let apply = move || {
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+        let Ok(win_ptr) = target.ns_window() else { return };
+        let win_ns = unsafe { &*win_ptr.cast::<objc2_app_kit::NSWindow>() };
+        // Leaving full screen is animated and asynchronous: a resize now would be undone.
+        if win_ns.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen) {
+            return;
+        }
+        let Some(screen) = win_ns.screen().or_else(|| objc2_app_kit::NSScreen::mainScreen(mtm)) else {
+            return;
+        };
+        let visible = screen.visibleFrame();
+        let win_frame = win_ns.frame();
+        let content = win_ns.contentRectForFrameRect(win_frame);
+        let frame = (
+            (win_frame.size.width - content.size.width).max(0.0),
+            (win_frame.size.height - content.size.height).max(0.0),
+        );
+        let work = (visible.origin.x, visible.origin.y, visible.size.width, visible.size.height);
+        let bounds = if maximized {
+            work
+        } else {
+            cocoa_fit_bounds(
+                work,
+                (desired_size.0 + frame.0, desired_size.1 + frame.1),
+                (min_size.0 + frame.0, min_size.1 + frame.1),
+                work,
+            )
+        };
+        win_ns.setContentMinSize(objc2_foundation::NSSize::new(
+            min_size.0.min((visible.size.width - frame.0).max(1.0)),
+            min_size.1.min((visible.size.height - frame.1).max(1.0)),
+        ));
+        let redraw = win_ns.isVisible();
+        win_ns.setFrame_display(
+            objc2_foundation::NSRect::new(
+                objc2_foundation::NSPoint::new(bounds.0, bounds.1),
+                objc2_foundation::NSSize::new(bounds.2.max(1.0), bounds.3.max(1.0)),
+            ),
+            redraw,
+        );
+    };
+    if objc2::MainThreadMarker::new().is_some() {
+        apply();
+    } else {
+        let _ = window.run_on_main_thread(apply);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn fit_self_on_screen(window: &tauri::Window, desired_size: (f64, f64), min_size: (f64, f64), maximized: bool) {
+    if window.is_fullscreen().unwrap_or(false) && !maximized {
+        let _ = window.set_fullscreen(false);
+    }
+    if window.is_maximized().unwrap_or(false) && !maximized {
+        let _ = window.unmaximize();
+    }
+    let Ok(Some(monitor)) = window.current_monitor().or_else(|_| window.primary_monitor()) else {
+        let _ = window.set_size(tauri::LogicalSize::new(desired_size.0, desired_size.1));
+        let _ = window.center();
+        if maximized {
+            let _ = window.maximize();
+        }
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let origin = area.position.to_logical::<f64>(scale);
+    let available = area.size.to_logical::<f64>(scale);
+    let own_scale = window.scale_factor().unwrap_or(scale);
+    let own = window.outer_size().ok().map(|s| s.to_logical::<f64>(own_scale));
+    #[cfg(target_os = "linux")]
+    let inner = crate::linux_window_state::content_size(window).ok();
+    #[cfg(not(target_os = "linux"))]
+    let inner = window.inner_size().ok();
+    let frame = match (own, inner.map(|s| s.to_logical::<f64>(own_scale))) {
+        (Some(o), Some(i)) => ((o.width - i.width).max(0.0), (o.height - i.height).max(0.0)),
+        _ => (0.0, 0.0),
+    };
+    let work = (origin.x, origin.y, available.width, available.height);
+    let bounds = fit_bounds(
+        work,
+        (desired_size.0 + frame.0, desired_size.1 + frame.1),
+        (min_size.0 + frame.0, min_size.1 + frame.1),
+        work,
+    );
+    let (width, height) = ((bounds.2 - frame.0).max(1.0), (bounds.3 - frame.1).max(1.0));
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(min_size.0.min(width), min_size.1.min(height))));
+    let _ = window.set_size(tauri::LogicalSize::new(width, height));
+    let _ = window.set_position(tauri::PhysicalPosition::new(
+        (bounds.0 * scale).round() as i32,
+        (bounds.1 * scale).round() as i32,
+    ));
+    if maximized {
+        let _ = window.maximize();
+    }
+}
 
 #[cfg(not(target_os = "macos"))]
 fn macos_webview_configuration<'a>(
@@ -3085,6 +3429,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_welcome_frame_is_never_taken_for_a_project_size() {
+        let welcome = ProjectGeometry { width: WELCOME_SIZE.0, height: WELCOME_SIZE.1, maximized: false };
+        assert!(!welcome.is_project_sized());
+        assert_eq!(resolve_project_geometry(Some(welcome)), ProjectGeometry::default());
+        assert_eq!(resolve_project_geometry(None), ProjectGeometry::default());
+        // Maximized says nothing about the frame, but it is still a project window.
+        assert!(ProjectGeometry { width: 0.0, height: 0.0, maximized: true }.is_project_sized());
+        // A resized window keeps both sides; one side left at the Welcome width takes the default.
+        let wide = ProjectGeometry { width: 1600.0, height: 1000.0, maximized: false };
+        assert_eq!(resolve_project_geometry(Some(wide)), wide);
+        let half = ProjectGeometry { width: 1600.0, height: WELCOME_SIZE.1, maximized: false };
+        assert_eq!(
+            resolve_project_geometry(Some(half)),
+            ProjectGeometry { width: 1600.0, height: PROJECT_SIZE.1, maximized: false }
+        );
+    }
 
     #[test]
     fn diff_window_identity_keeps_revisions_distinct_and_ignores_reveal_line() {
