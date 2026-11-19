@@ -34,7 +34,7 @@
   z-index: var(--z-panel);
   display: flex;
   flex-direction: column;
-  background: var(--bg-frame);
+  background: var(--bg-app);
 }
 .openingBody {
   flex: 1;
@@ -115,8 +115,10 @@
     animation: none;
   }
 }
-/* Islands frame; the project colour washes in from the Project widget's icon (IDEA project gradient),
-   or from the top-left corner while the toolbar has no Project widget (`projectGradient.ts`). */
+/* Classic IDEA frame: the main toolbar, the stripe tool windows and the status bar sit on the
+   theme's window background, not a separate frame colour. The project colour washes in from the
+   Project widget's icon (IDEA project gradient), or from the top-left corner while the toolbar
+   has no Project widget (`projectGradient.ts`). */
 .framed {
   background:
     radial-gradient(
@@ -124,7 +126,7 @@
       color-mix(in srgb, var(--project-color) var(--project-gradient-strength, 22%), transparent),
       transparent
     ),
-    var(--bg-frame);
+    var(--bg-app);
 }
 
 /* Settings › Appearance › Background Image (variables from the settings runtime). */
@@ -143,7 +145,7 @@
 
 /* LightEdit: the editor as the only island, inset like the project frame's. */
 .lightEditFrame {
-  background: var(--bg-frame);
+  background: var(--bg-app);
 }
 .lightEdit {
   flex: 1;
@@ -165,5 +167,5 @@
 
 /* Settings › Appearance › "Use project colors in main toolbar" off. */
 :global(:root[data-project-colors="off"]) .framed {
-  background: var(--bg-frame);
+  background: var(--bg-app);
 }
