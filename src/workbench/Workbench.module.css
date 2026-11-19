@@ -34,7 +34,7 @@
   z-index: var(--z-panel);
   display: flex;
   flex-direction: column;
-  background: var(--bg-frame);
+  background: var(--bg-app);
 }
 .openingBody {
   flex: 1;
@@ -130,7 +130,7 @@
     var(--project-tint),
     transparent
   );
-  background: var(--project-gradient), var(--bg-frame);
+  background: var(--project-gradient), var(--bg-app);
 }
 :global(:root[data-project-colors="full-width"]) .framed {
   --project-gradient: linear-gradient(to bottom, var(--project-tint), transparent var(--project-fade-height));
@@ -140,13 +140,13 @@
    Paints the image under the frame chrome (titlebar, tool window stripes, statusbar, gaps)
    using the same fixed-attachment under-content technique as BackgroundImage.module.css. */
 :global(:root[data-background-image-scope="window"]) .framed {
-  --background-image-surface: var(--bg-frame);
+  --background-image-surface: var(--bg-app);
   --background-image-tint: color-mix(
     in srgb,
     var(--background-image-surface) calc((1 - var(--background-image-opacity, 0)) * 100%),
     transparent
   );
-  background-color: var(--bg-frame);
+  background-color: var(--bg-app);
   background-image:
     var(--project-gradient), linear-gradient(var(--background-image-tint), var(--background-image-tint)),
     var(--workbench-background-image);
@@ -161,7 +161,7 @@
 :global(:root[data-glass]) .framed {
   background:
     var(--project-gradient), linear-gradient(var(--background-image-tint), var(--background-image-tint)),
-    var(--background-image, none), var(--bg-frame);
+    var(--background-image, none), var(--bg-app);
   --background-image-surface: var(--glass-frame-tint);
   --background-image-tint: var(--glass-frame-tint);
   background-size: auto, auto, var(--background-image-size, cover), auto;
@@ -172,7 +172,7 @@
 
 /* LightEdit: the editor as the only island, inset like the project frame's. */
 .lightEditFrame {
-  background: var(--bg-frame);
+  background: var(--bg-app);
 }
 .lightEdit {
   flex: 1;
