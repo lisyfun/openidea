@@ -275,13 +275,17 @@
   --stripe-gap: 4px;
   padding-top: 0;
 }
+/* Classic IDEA: a hairline between the stripe and the workbench beside it, like the main
+   toolbar's and the status bar's. The extra 1px of width above is its line. */
 .stripeSideLeft {
   padding-left: var(--stripe-pad);
   padding-right: var(--stripe-inner-padding);
+  box-shadow: inset -1px 0 0 var(--border-window);
 }
 .stripeSideRight {
   padding-left: var(--stripe-inner-padding);
   padding-right: var(--stripe-pad);
+  box-shadow: inset 1px 0 0 var(--border-window);
 }
 /* Drag the stripe's inner edge: wider shows names, narrow shows icons only. Hit area covers the stripe's gap. */
 .stripeHandle {
