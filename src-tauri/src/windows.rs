@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::utils::config::{Color, WindowConfig};
 use tauri::{AppHandle, Emitter, Manager, Theme, WebviewWindow, WebviewWindowBuilder};
@@ -981,17 +981,24 @@ static CREATING: Mutex<()> = Mutex::new(());
 #[cfg(target_os = "macos")]
 static JOINING_GROUP: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Labels of windows that opened on the Welcome screen. The window-state plugin restores its frame
+/// through runtime messages that land after a resize of ours, so it must not touch these at all:
+/// the Welcome size is applied here, and a project frame is remembered in `project-window.json`.
+static WELCOME_WINDOW_LABELS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
 /// Whether the window-state plugin restores and tracks `label`'s geometry. A window joining a
-/// group takes the group's frame instead; auxiliary windows store logical sizes in
-/// `auxiliary-windows.json` and place themselves over their parent, avoiding physical-pixel
-/// scale drift and async restore races across mixed-DPI displays.
+/// group takes the group's frame instead; a Welcome window has its own; auxiliary windows store
+/// logical sizes in `auxiliary-windows.json` and place themselves over their parent, avoiding
+/// physical-pixel scale drift and async restore races across mixed-DPI displays.
 #[cfg(any(target_os = "macos", test))]
 pub fn keeps_window_state(label: &str) -> bool {
     #[cfg(target_os = "macos")]
     if JOINING_GROUP.lock().iter().any(|l| l == label) {
         return false;
     }
-    auxiliary_parent(label).is_none() && !AuxKind::ALL.iter().any(|k| k.name() == label)
+    !WELCOME_WINDOW_LABELS.lock().contains(label)
+        && auxiliary_parent(label).is_none()
+        && !AuxKind::ALL.iter().any(|k| k.name() == label)
 }
 
 /// The window state key: one geometry per auxiliary kind, else the label itself.
@@ -1296,12 +1303,14 @@ fn build_project_window(app: &AppHandle, mut config: WindowConfig) -> IdeResult<
     if visible {
         config.visible = false;
     }
+    // A cascaded window keeps the spot it was placed at rather than the remembered project frame.
+    let placed = config.x.is_some() || config.y.is_some();
     // A window that starts on the Welcome screen opens as IDEA's small welcome frame; it grows to
     // the project size when a project opens (`enter_project_window`).
-    if app.try_state::<WindowsState>().is_some_and(|w| !w.opens_workspace(&config.label)) {
-        (config.width, config.height) = WELCOME_SIZE;
-        (config.min_width, config.min_height) = (Some(PROJECT_MIN_SIZE.0), Some(PROJECT_MIN_SIZE.1));
-        config.center = true;
+    let welcome = app.try_state::<WindowsState>().is_some_and(|w| !w.opens_workspace(&config.label));
+    if welcome {
+        apply_welcome_frame(&mut config);
+        WELCOME_WINDOW_LABELS.lock().insert(config.label.clone());
     }
     let state = app.try_state::<AppState>();
     if let Some(state) = &state {
@@ -1343,7 +1352,9 @@ fn build_project_window(app: &AppHandle, mut config: WindowConfig) -> IdeResult<
     apply_zoom(app, &window);
     #[cfg(target_os = "macos")]
     align_titlebar(app, &window, app.try_state::<WindowsState>().is_some_and(|w| w.opens_project(window.label())));
-    prepare_initial_window_size(app, &window);
+    if let Some(initial) = prepare_initial_window_size(app, &window, placed) {
+        apply_initial_size(&window.as_ref().window(), initial);
+    }
     // "Sync with OS" needs the OS mode, known once the window exists.
     if let Some(a) = appearance.filter(|a| plugin_frame.is_none() && (a.sync_with_os || a.theme == "system"))
         && window.theme().is_ok_and(|t| t == Theme::Dark)
@@ -1363,6 +1374,14 @@ fn build_project_window(app: &AppHandle, mut config: WindowConfig) -> IdeResult<
         }
     }
     Ok(window)
+}
+
+/// IDEA's Welcome frame: small and centred. The window stays resizable — only the size it opens at
+/// is the Welcome frame, so a remembered project frame never leaks into it.
+fn apply_welcome_frame(config: &mut WindowConfig) {
+    (config.width, config.height) = WELCOME_SIZE;
+    (config.min_width, config.min_height) = (Some(PROJECT_MIN_SIZE.0), Some(PROJECT_MIN_SIZE.1));
+    config.center = true;
 }
 
 /// Wayland: tao already makes frameless windows client-side decorated (an empty GTK title bar, so
@@ -3169,41 +3188,57 @@ fn suppress_webview_class_writing_tools_affordance(webview_cls: &objc2::runtime:
     }
     true
 }
-fn prepare_initial_window_size(app: &AppHandle, window: &WebviewWindow) {
-    let Some(windows) = app.try_state::<WindowsState>() else { return };
+
+/// Decides the frame a freshly built window opens at: IDEA's Welcome frame, or the remembered
+/// project frame. The caller applies it (`apply_initial_size`).
+fn prepare_initial_window_size(app: &AppHandle, window: &WebviewWindow, placed: bool) -> Option<InitialSize> {
+    let windows = app.try_state::<WindowsState>()?;
     let label = window.label();
     #[cfg(target_os = "macos")]
     if JOINING_GROUP.lock().iter().any(|l| l == label) {
-        return;
+        return None;
     }
     load_saved_project_geometry(app, &windows);
-    let raw = window.as_ref().window();
-    let sampled = sample_window_geometry(&raw);
+    let sampled = sample_window_geometry(&window.as_ref().window());
     let opens_workspace = windows.opens_workspace(label);
     // A restored, user-chosen size is worth remembering; a fresh window at the configured size
     // says nothing and must not replace the remembered one.
     if let Some(geom) = sampled.filter(|g| !nearly(g.width, PROJECT_SIZE.0) || !nearly(g.height, PROJECT_SIZE.1)) {
         windows.remember_project_geometry(app, label, geom);
     }
-    let target = if !opens_workspace {
+    if !opens_workspace {
         windows.welcome_windows.lock().insert(label.to_owned());
-        Some((WELCOME_SIZE, false))
-    } else if sampled.is_some_and(|g| !g.is_project_sized()) {
+        return Some(InitialSize { size: WELCOME_SIZE, maximized: false });
+    }
+    // Window-state no longer restores a project window's frame: a window still at the configured
+    // size opens at the remembered project frame instead (a cascaded one keeps its own spot).
+    let already_placed = sampled.is_some_and(|g| {
+        g.is_project_sized() && (!nearly(g.width, PROJECT_SIZE.0) || !nearly(g.height, PROJECT_SIZE.1))
+    });
+    (!placed && !already_placed).then(|| {
         let geom = windows.project_geometry_for(label);
-        Some(((geom.width, geom.height), geom.maximized))
-    } else {
-        None
-    };
-    let Some((size, maximized)) = target else { return };
-    fit_self_on_screen(&raw, size, PROJECT_MIN_SIZE, maximized);
+        InitialSize { size: (geom.width, geom.height), maximized: geom.maximized }
+    })
+}
+
+/// The frame a window opens at when it must not keep the geometry it was created with.
+#[derive(Clone, Copy)]
+struct InitialSize {
+    size: (f64, f64),
+    maximized: bool,
+}
+
+/// Applies an `InitialSize` to a freshly built window.
+fn apply_initial_size(window: &tauri::Window, initial: InitialSize) {
+    fit_self_on_screen(window, initial.size, PROJECT_MIN_SIZE, initial.maximized);
     // GTK restores its geometry when the window is mapped, after this: apply the size again once
     // that restore has settled, or a Welcome window would open at its old project size.
     #[cfg(target_os = "linux")]
     {
-        let window = raw.clone();
+        let window = window.clone();
         std::mem::drop(tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-            fit_self_on_screen(&window, size, PROJECT_MIN_SIZE, maximized);
+            fit_self_on_screen(&window, initial.size, PROJECT_MIN_SIZE, initial.maximized);
         }));
     }
 }
@@ -3233,6 +3268,29 @@ fn save_project_geometry(app: &AppHandle, geom: ProjectGeometry) {
             let _ = ide_vfs::write_atomic(&path, &bytes);
         }
     }));
+}
+
+/// Remembers the frame of every window still holding a workspace when the app quits, then writes
+/// `project-window.json`: the window-state plugin no longer restores project windows' geometry, so
+/// the next launch takes the size of the project the app quit with.
+pub fn remember_project_windows_on_exit(app: &AppHandle) {
+    let Some(windows) = app.try_state::<WindowsState>() else { return };
+    let Some(state) = app.try_state::<AppState>() else { return };
+    for (label, window) in app.webview_windows() {
+        if auxiliary_parent(&label).is_some() || state.project(&label).is_err() {
+            continue;
+        }
+        if let Some(geom) = sample_window_geometry(&window.as_ref().window()) {
+            windows.remember_project_geometry(app, &label, geom);
+        }
+    }
+    let Some(geom) = *windows.last_project_geometry.lock() else { return };
+    // The process is about to go: the async writer would not finish.
+    let Ok(dir) = ide_host::data_dirs::config_dir(&app.config().identifier) else { return };
+    if let Ok(bytes) = serde_json::to_vec_pretty(&geom) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = ide_vfs::write_atomic(&dir.join(PROJECT_GEOMETRY_FILE), &bytes);
+    }
 }
 
 /// Expands a Welcome window (`WELCOME_SIZE`) to its project workbench size (`PROJECT_SIZE` or the
@@ -3267,6 +3325,21 @@ pub fn leave_project_window(window: &tauri::Window) {
     if !state.welcome_windows.lock().insert(window.label().to_owned()) {
         return;
     }
+    // macOS animates leaving full screen: a resize now would be undone by that animation.
+    let was_fullscreen = window.is_fullscreen().unwrap_or(false);
+    if was_fullscreen {
+        let _ = window.set_fullscreen(false);
+        let window = window.clone();
+        std::mem::drop(tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            fix_welcome_frame(&window);
+        }));
+        return;
+    }
+    fix_welcome_frame(window);
+}
+
+fn fix_welcome_frame(window: &tauri::Window) {
     fit_self_on_screen(window, WELCOME_SIZE, PROJECT_MIN_SIZE, false);
 }
 
@@ -3446,6 +3519,15 @@ mod tests {
             resolve_project_geometry(Some(half)),
             ProjectGeometry { width: 1600.0, height: PROJECT_SIZE.1, maximized: false }
         );
+    }
+
+    #[test]
+    fn a_welcome_window_opens_small_and_centred() {
+        let mut config = WindowConfig::default();
+        apply_welcome_frame(&mut config);
+        assert_eq!((config.width, config.height), WELCOME_SIZE);
+        assert_eq!((config.min_width, config.min_height), (Some(PROJECT_MIN_SIZE.0), Some(PROJECT_MIN_SIZE.1)));
+        assert!(config.center);
     }
 
     #[test]
