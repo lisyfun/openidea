@@ -125,7 +125,7 @@
 }
 .head::-webkit-scrollbar,
 .paths::-webkit-scrollbar {
-  width: 10px;
+  width: 8px;
 }
 .cell {
   display: flex;
