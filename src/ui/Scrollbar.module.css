@@ -7,7 +7,7 @@
 .track {
   top: 0;
   right: 0;
-  width: 10px;
+  width: 8px;
 }
 .horizontalTrack {
   bottom: 0;
@@ -32,7 +32,7 @@
   left: 0;
   top: 0;
   border: 2px solid transparent;
-  border-radius: 6px;
+  border-radius: 4px;
   background-clip: content-box;
   background-color: var(--scrollbar-thumb);
   will-change: transform;

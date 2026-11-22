@@ -35,7 +35,7 @@
   scrollbar-gutter: stable;
 }
 .heading::-webkit-scrollbar {
-  width: 10px;
+  width: 8px;
 }
 .list {
   flex: 1;
