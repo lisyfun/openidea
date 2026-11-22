@@ -20,13 +20,13 @@
   clip-path: inset(0 8px 0 0);
 }
 .tree::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 .tree::-webkit-scrollbar-thumb {
   background-color: var(--scrollbar-thumb);
   border: 2px solid transparent;
-  border-radius: 5px;
+  border-radius: 4px;
   background-clip: content-box;
 }
 .tree::-webkit-scrollbar-thumb:hover {

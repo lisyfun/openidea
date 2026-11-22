@@ -172,13 +172,13 @@
   overflow: auto;
 }
 .body::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 .body::-webkit-scrollbar-thumb {
   background-color: var(--scrollbar-thumb);
   border: 2px solid transparent;
-  border-radius: 5px;
+  border-radius: 4px;
   background-clip: content-box;
 }
 .body::-webkit-scrollbar-track,

@@ -282,15 +282,15 @@ a:hover {
 
 /* macOS-style overlay scrollbars (ScrollBar.Mac.thumbColor / hoverThumbColor) */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background-color: var(--scrollbar-thumb);
   border: 2px solid transparent;
   background-clip: content-box;
-  border-radius: 6px;
+  border-radius: 4px;
   min-height: 32px;
   min-width: 32px;
 }
