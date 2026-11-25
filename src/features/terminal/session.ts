@@ -382,8 +382,8 @@ export class TerminalSession {
       drawBoldTextInBrightColors: false,
       minimumContrastRatio: MIN_CONTRAST_RATIO,
       smoothScrollDuration: 0,
-      // Same width as the IDE's scrollbars (global.css); the slider is styled there too (Terminal.module.css).
-      scrollbar: { width: 10 },
+      // Same width as the IDE's scrollbars (global.css); the slider is styled there too (sessionScreen.css).
+      scrollbar: { width: 8 },
       theme: readTerminalTheme(),
       linkHandler: LINK_HANDLER,
     });
