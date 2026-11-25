@@ -45,13 +45,13 @@
   cursor: pointer;
 }
 
-/* Match the IDE's 10px scrollbar with a 2px transparent inset (global.css).
+/* Match the IDE's 8px scrollbar with a 2px transparent inset (global.css).
    `.terminal.xterm` outranks xterm's injected `.xterm .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider`
    rules, whose `background` shorthand otherwise resets `background-clip` to `border-box`. */
 .terminal.xterm > .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider {
   box-sizing: border-box;
   border: 2px solid transparent;
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--scrollbar-thumb) content-box;
 }
 .terminal.xterm > .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider:hover,
