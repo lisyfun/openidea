@@ -737,6 +737,9 @@ impl Host {
             project.flutter.kill();
             project.devtools.kill();
             project.widget_preview.kill();
+            // Language servers (jdtls and friends) are their own process trees; only
+            // `LspManager::drop` kills them, and exit skips drops.
+            project.lsp.kill_all();
         }
     }
 

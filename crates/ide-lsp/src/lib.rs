@@ -5123,6 +5123,16 @@ impl LspManager {
         }
     }
 
+    /// Kills running servers without the graceful LSP handshake. For the desktop
+    /// exit path, which exits before anything is dropped (and so skips `Drop`).
+    pub fn kill_all(&self) {
+        for s in self.servers.lock().iter() {
+            if let Some(run) = s.running() {
+                run.peer.kill();
+            }
+        }
+    }
+
     pub async fn shutdown_all(&self) {
         self.shutting_down.store(true, Ordering::Release);
         self.go_mod_queries.lock().cancel_all();
