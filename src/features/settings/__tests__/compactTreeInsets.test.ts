@@ -17,15 +17,16 @@ const compact = readTokens(css, ":root[data-compact]");
 const px = (v: string | undefined) => Number.parseFloat(v ?? "");
 
 describe("compact tree insets match JetBrains Tree.border", () => {
-  it("steps the tree inset and island gap from 6px to 4px", () => {
+  it("steps the tree inset from 6px to 4px and keeps the classic 1px divider", () => {
     expect(normal["--tree-inset"]).toBe("6px");
     expect(compact["--tree-inset"]).toBe("4px");
-    expect(normal["--island-gap"]).toBe("6px");
+    // The classic layout draws a 1px divider where upstream has the 6px island gap.
+    expect(normal["--island-gap"]).toBe("1px");
     expect(compact["--island-gap"]).toBe("4px");
   });
 
-  it("adds up to JetBrains' 12px normal and 8px compact horizontal padding", () => {
-    expect(px(normal["--island-gap"]) + px(normal["--tree-inset"])).toBe(12);
+  it("adds up to 7px normal and JetBrains' 8px compact horizontal padding", () => {
+    expect(px(normal["--island-gap"]) + px(normal["--tree-inset"])).toBe(7);
     expect(px(compact["--island-gap"]) + px(compact["--tree-inset"])).toBe(8);
   });
 });
