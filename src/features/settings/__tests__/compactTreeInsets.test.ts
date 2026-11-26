@@ -16,13 +16,14 @@ const compact = readTokens(css, ":root[data-compact]");
 
 describe("compact tree insets match JetBrains Tree.border", () => {
   // The island gap sits between islands, not inside them: the tree pads the whole Tree.border.
-  it('pads trees 12px ("4,12,4,12") and 8px in compact ("2,8,2,8")', () => {
-    expect(normal["--tree-inset"]).toBe("12px");
+  // The classic layout keeps its 6px normal inset; compact follows JetBrains' 8px.
+  it('pads trees 6px in the classic layout and 8px in compact ("2,8,2,8")', () => {
+    expect(normal["--tree-inset"]).toBe("6px");
     expect(compact["--tree-inset"]).toBe("8px");
   });
 
-  it("steps the island gap from 6px to 4px", () => {
-    expect(normal["--island-gap"]).toBe("6px");
+  it("draws the classic 1px divider where upstream has the 6px island gap", () => {
+    expect(normal["--island-gap"]).toBe("1px");
     expect(compact["--island-gap"]).toBe("4px");
   });
 });
