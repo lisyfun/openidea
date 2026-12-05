@@ -14,6 +14,18 @@
   flex: 1;
   min-height: 0;
 }
+.modePane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.modePane > * {
+  flex: 1;
+  min-height: 0;
+}
+.modePane[hidden] {
+  display: none;
+}
 /* A session editor tab hovers over the tool window: it will dock here. */
 .dropTarget {
   outline: 2px solid var(--accent);

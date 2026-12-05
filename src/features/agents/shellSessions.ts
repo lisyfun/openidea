@@ -2,8 +2,9 @@
  * Interactive PTY sessions for AI Agent Shell mode.
  *
  * Live `EmbeddedTerminal` instances and PTY connections live in a module-level map
- * outside React's component tree so switching Chat ↔ Shell or switching between
- * Shell tabs uses `attach` / `detach` without killing the PTY or losing scrollback.
+ * outside React's component tree so switching Chat ↔ Shell, switching between
+ * Shell tabs or closing a tab uses `attach` / `detach` without killing the PTY or
+ * losing scrollback. Only deleting a session from the Shell Mode list ends its PTY.
  */
 import { Channel } from "@tauri-apps/api/core";
 import { create } from "zustand";
@@ -100,6 +101,10 @@ interface ShellRuntime {
   /** Attempts made so far to identify the CLI's session. */
   claimAttempt: number;
   claimTimer: ReturnType<typeof setTimeout> | null;
+  /** Debounced transcript title check after the user submits a prompt. */
+  titleTimer: ReturnType<typeof setTimeout> | null;
+  /** Backend-resolved default label for this session (e.g. "Claude Code"), treated as generic. */
+  defaultLabel: string | null;
   /** A restored session whose saved directory is gone retries once at the project root. */
   retriedRoot?: boolean;
   disposed: boolean;
@@ -252,6 +257,52 @@ function updateSession(id: string, patch: Partial<AgentShellSession>) {
   notifyTabTitlesChanged();
 }
 
+/** A name a terminal title can become: one line, without the status glyph the CLI spins. */
+const TITLE_MAX_CHARS = 60;
+function titleToLabel(raw: string): string | null {
+  const text = raw
+    .replace(/\p{Cc}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[^\p{L}\p{N}]+/u, "");
+  if (!text) return null;
+  return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1)}…` : text;
+}
+
+/** True when `label` is just the default provider/shell placeholder rather than a conversation title. */
+function isGenericLabel(session: AgentShellSession, label: string): boolean {
+  const norm = label.trim().toLowerCase();
+  if (
+    !norm ||
+    norm === "shell" ||
+    norm === "system shell" ||
+    norm === tx("Shell").toLowerCase() ||
+    norm === tx("System Shell").toLowerCase()
+  ) {
+    return true;
+  }
+  const defaultLabel = runtimes.get(session.id)?.defaultLabel;
+  if (defaultLabel && norm === defaultLabel.toLowerCase()) return true;
+  if (session.agent && norm === session.agent.toLowerCase()) return true;
+  if (session.providerId && norm === session.providerId.toLowerCase()) return true;
+  const provider = session.agent ? useAgents.getState().providers.find((p) => p.id === session.agent) : undefined;
+  if (provider && norm === provider.name.trim().toLowerCase()) return true;
+  if (session.program) {
+    const base = session.program.split(/[\\/]/).pop()?.toLowerCase();
+    if (base && norm === base) return true;
+  }
+  return false;
+}
+
+/** Names a session after what its CLI says it is doing (OSC 0/2), like a chat task's title. */
+function applyShellTitle(id: string, raw: string) {
+  const label = titleToLabel(raw);
+  const session = getSession(id);
+  if (!label || !session || session.label === label) return;
+  if (isGenericLabel(session, label) && !isGenericLabel(session, session.label)) return;
+  updateSession(id, { label });
+}
+
 /** The provider a launch resolves to, mirroring the backend's settings fallback. */
 function resolveLaunchAgent(providerId: string | null, command: string | null): string | null {
   if (command?.trim()) return null;
@@ -342,19 +393,34 @@ function clearClaimTimer(runtime: ShellRuntime) {
   }
 }
 
+function clearTitleTimer(runtime: ShellRuntime) {
+  if (runtime.titleTimer !== null) {
+    clearTimeout(runtime.titleTimer);
+    runtime.titleTimer = null;
+  }
+}
+
+const TITLE_REFRESH_DELAY_MS = 2500;
+
+function scheduleTitleRefresh(runtime: ShellRuntime, generation: number) {
+  clearTitleTimer(runtime);
+  runtime.titleTimer = setTimeout(() => {
+    runtime.titleTimer = null;
+    if (runtime.disposed || runtime.generation !== generation) return;
+    void requestClaimSweep();
+  }, TITLE_REFRESH_DELAY_MS);
+}
+
 /**
- * Matches every running agent shell to its transcript on disk and records the
- * provider's session id, so restoring a session resumes that exact conversation.
- * One sweep at a time, oldest session first, each taking the transcript created
- * nearest its own start; two shells in one directory therefore keep their own.
+ * Matches every running agent shell to its transcript on disk, records the
+ * provider's session id (so restoring a session resumes that exact conversation),
+ * and keeps already-claimed sessions' titles in sync with their transcript.
  */
 async function claimPendingSessions() {
-  const pending = useAgentShell
+  const running = useAgentShell
     .getState()
-    .sessions.filter(
-      (s) => !s.providerSessionId && s.agent && TRANSCRIPT_AGENTS.has(s.agent) && s.status === "running",
-    );
-  if (!pending.length || isRemoteWindow()) return;
+    .sessions.filter((s) => s.agent && TRANSCRIPT_AGENTS.has(s.agent) && s.status === "running");
+  if (!running.length || isRemoteWindow()) return;
 
   let rows: ExternalSession[];
   try {
@@ -369,25 +435,42 @@ async function claimPendingSessions() {
       .sessions.map((s) => s.providerSessionId)
       .filter((value): value is string => value !== null),
   );
+
+  for (const session of running) {
+    if (!session.providerSessionId) continue;
+    const current = getSession(session.id);
+    if (!current) continue;
+    const match = rows.find((row) => row.provider === current.agent && row.sessionId === current.providerSessionId);
+    const title = match ? titleToLabel(match.title) : null;
+    if (title && title !== current.label && !isGenericLabel(current, title)) {
+      updateSession(current.id, { label: title });
+    }
+  }
+
+  const pending = running.filter((s) => !s.providerSessionId);
   const ordered = pending
     .map((session) => ({ session, started: runtimes.get(session.id)?.startedAtMs ?? 0 }))
     .sort((a, b) => a.started - b.started);
 
   for (const { session, started } of ordered) {
-    if (!getSession(session.id)) continue;
+    const current = getSession(session.id);
+    if (!current) continue;
     const candidates = rows.filter(
       (row) =>
-        row.provider === session.agent &&
+        row.provider === current.agent &&
         row.sessionId !== "" &&
         !claimed.has(row.sessionId) &&
         (row.updatedMs ?? 0) >= started - 5000 &&
-        cwdMatches(session.cwd, root, row.cwd),
+        cwdMatches(current.cwd, root, row.cwd),
     );
     if (!candidates.length) continue;
     candidates.sort((a, b) => Math.abs((a.updatedMs ?? 0) - started) - Math.abs((b.updatedMs ?? 0) - started));
     const pick = candidates[0]!;
     claimed.add(pick.sessionId);
-    updateSession(session.id, { providerSessionId: pick.sessionId });
+    // The transcript's own title names the conversation, as it does for a chat task.
+    const title = titleToLabel(pick.title);
+    const useTitle = title && (!isGenericLabel(current, title) || isGenericLabel(current, current.label));
+    updateSession(current.id, { providerSessionId: pick.sessionId, ...(useTitle ? { label: title } : {}) });
   }
 }
 
@@ -478,9 +561,18 @@ function enqueueWrite(id: string, rawData: string) {
   if (!runtime || runtime.disposed) return;
   const data = rawData.replace(OSC_COLOR_RESPONSE_RE, "");
   if (!data) return;
-  if (!getSession(id)?.used) updateSession(id, { used: true });
+  const session = getSession(id);
+  if (session && !session.used) updateSession(id, { used: true });
   runtime.pendingInput += data;
   flushInput(id, runtime);
+  if (
+    (data.includes("\r") || data.includes("\n")) &&
+    session?.agent &&
+    TRANSCRIPT_AGENTS.has(session.agent) &&
+    session.status === "running"
+  ) {
+    scheduleTitleRefresh(runtime, runtime.generation);
+  }
 }
 
 /** Sends input to a session's PTY (the terminal's own keystrokes take this path too). */
@@ -516,6 +608,8 @@ async function ensureTerminal(id: string, runtime: ShellRuntime): Promise<Embedd
     clipboardTarget: () => getSession(id)?.terminalId ?? null,
     onData: (data) => enqueueWrite(id, data),
     onResize: (cols, rows) => handleResize(id, cols, rows),
+    // Agent CLIs retitle themselves as they work; follow it like a chat task's name.
+    onTitle: (title) => applyShellTitle(id, title),
   });
   runtime.terminalPromise = promise;
 
@@ -600,7 +694,10 @@ async function spawnIntoRuntime(id: string, runtime: ShellRuntime, generation: n
       void commands.termKill(info.id).catch(() => {});
       return;
     }
-    const nextLabel = info.label?.trim() || session.label;
+    const latest = getSession(id) ?? session;
+    const resolvedLabel = info.label?.trim() || null;
+    if (resolvedLabel) runtime.defaultLabel = resolvedLabel;
+    const nextLabel = resolvedLabel && isGenericLabel(latest, latest.label) ? resolvedLabel : latest.label;
     updateSession(id, {
       terminalId: info.id,
       program: info.program,
@@ -650,6 +747,8 @@ function newRuntime(): ShellRuntime {
     startedAtMs: 0,
     claimAttempt: 0,
     claimTimer: null,
+    titleTimer: null,
+    defaultLabel: null,
     disposed: false,
   };
 }
@@ -730,6 +829,7 @@ export function restartShellSession(id: string) {
   runtime.generation += 1;
   runtime.retriedRoot = false;
   clearClaimTimer(runtime);
+  clearTitleTimer(runtime);
   runtime.claimAttempt = 0;
   runtime.pendingInput = "";
   runtime.pendingOutput = [];
@@ -748,15 +848,12 @@ export function restartShellSession(id: string) {
   void spawnIntoRuntime(id, runtime, runtime.generation);
 }
 
-/** Ends a session from the Shell Mode list; its editor tab closes with it. */
+/**
+ * Ends a session: the Shell Mode list's delete. Kills its PTY, forgets it for the project and
+ * closes its tab. Closing the tab alone keeps the session running.
+ */
 export function closeShellSession(id: string) {
   if (disposeShellSession(id)) closeShellTab(id);
-}
-
-/** A session's editor tab closed: end the session behind it. */
-export function shellTabClosed(input: EditorInput) {
-  const id = shellSessionId(input);
-  if (id) disposeShellSession(id);
 }
 
 /** Kills the PTY and forgets the session; false when it was already gone. */
@@ -770,6 +867,7 @@ function disposeShellSession(id: string): boolean {
     runtime.pendingInput = "";
     runtime.pendingOutput = [];
     clearClaimTimer(runtime);
+    clearTitleTimer(runtime);
     runtimes.delete(id);
     runtime.terminal?.dispose();
   }
@@ -828,6 +926,7 @@ export function disposeAllShellSessions() {
     runtime.pendingInput = "";
     runtime.pendingOutput = [];
     clearClaimTimer(runtime);
+    clearTitleTimer(runtime);
     runtime.terminal?.dispose();
   }
   runtimes.clear();

@@ -12,7 +12,7 @@ import { LOCALES } from "@/platform/i18n";
 import { installMonoStack } from "@/platform/fonts";
 import { isTauri, onIdeEvent } from "@/platform/ipc";
 import { applyKeymapSettings } from "@/platform/keymap";
-import { loadSettings, useProject } from "@/platform/project";
+import { consumeLocalSettingsWrite, loadSettings, useProject } from "@/platform/project";
 import { contributedThemeAppearance, useContributedThemes } from "@/platform/themes";
 import { currentThemeChoice, useThemeOverride } from "@/workbench/theme";
 import {
@@ -73,7 +73,8 @@ export function trackRuntimeSettings(opts: { probeSystemHotkeys?: boolean } = {}
       }),
     ),
     // One Apply writes several keys: re-read once.
-    onIdeEvent("settingsChanged", () => {
+    onIdeEvent("settingsChanged", (e) => {
+      if (e?.key && consumeLocalSettingsWrite(e.key)) return;
       clearTimeout(reload);
       reload = setTimeout(() => void loadSettings().catch((e) => console.warn("cannot reload settings", e)), 30);
     }),

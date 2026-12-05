@@ -106,6 +106,12 @@ export function AgentsHeaderActions() {
   const several = useWorkspaceProjects().length > 1;
   const byProject = useTaskListOptions((s) => s.groupByProject);
   const shellMode = useAgentSettings().viewMode === "shell";
+  // Mount each mode lazily on first visit, then keep it mounted and toggle `hidden` so
+  // switching Chat ↔ Shell does not tear down and rebuild the task tree or docked session.
+  const [visitedChat, setVisitedChat] = useState(!shellMode);
+  const [visitedShell, setVisitedShell] = useState(shellMode);
+  if (!shellMode && !visitedChat) setVisitedChat(true);
+  if (shellMode && !visitedShell) setVisitedShell(true);
   return (
     <>
       {several && (
@@ -306,6 +312,12 @@ function AgentsDesktopView() {
   const { tasks, unread, organize, matches, pinned, custom, groups, swarmMembers } = useTaskList(query);
   const providers = useAgents((s) => s.providers);
   const shellMode = useAgentSettings().viewMode === "shell";
+  // Mount each mode lazily on first visit, then keep it mounted and toggle `hidden` so
+  // switching Chat ↔ Shell does not tear down and rebuild the task tree or docked session.
+  const [visitedChat, setVisitedChat] = useState(!shellMode);
+  const [visitedShell, setVisitedShell] = useState(shellMode);
+  if (!shellMode && !visitedChat) setVisitedChat(true);
+  if (shellMode && !visitedShell) setVisitedShell(true);
   const docked = useAgents((s) => s.docked);
   const homeOpen = useAgents((s) => s.homeOpen);
   const automationsLoaded = useAutomations((s) => s.loaded);
@@ -1065,135 +1077,138 @@ function AgentsDesktopView() {
   return (
     <div ref={viewRef} className={clsx(styles.view, tabOver && styles.dropTarget)}>
       <div className={styles.content}>
-        {shellMode ? (
-          <AgentShellView />
-        ) : (
-          <>
-        {inline && (
-          <div className={styles.docked}>
-            <div className={styles.dockedBar}>
-              <IconButton
-                ref={historyRef}
-                icon="history"
-                title="Agent sessions"
-                aria-haspopup="dialog"
-                aria-expanded={historyOpen}
-                onClick={() => {
-                  setSelected(new Set(docked ? [docked] : []));
-                  if (!historyOpen) setExternalShown(EXTERNAL_PAGE);
-                  setHistoryOpen((open) => !open);
-                }}
-              />
-              <span
-                className={styles.dockedTitle}
-                title={dockedTitle ?? undefined}
-                onPointerDown={(e) => docked && dragTask(e, docked)}
-              >
-                {homeOpen ? <T>New Agent Task</T> : dockedTitle}
-              </span>
-            </div>
-            <div className={styles.dockedSession}>
-              {homeOpen ? (
-                <HomeEditor docked />
-              ) : (
-                docked && (
-                  <SessionEditor
-                    docked
-                    input={{
-                      kind: SESSION_KIND,
-                      key: sessionKey(docked),
-                      data: { task: docked, title: tasks.get(docked)?.title },
-                    }}
-                  />
-                )
-              )}
-            </div>
+        {visitedShell && (
+          <div className={styles.modePane} hidden={!shellMode}>
+            <AgentShellView />
           </div>
         )}
-        {!inline && taskList}
-        {inline && (
-          <Popup
-            open={historyOpen}
-            anchor={historyRef}
-            onClose={() => setHistoryOpen(false)}
-            aria-label={tx("Agent sessions")}
-            className={styles.history}
-          >
-            <div className={styles.historyTitle}>
-              <T>Agent sessions</T>
-            </div>
-            {taskList}
-            {(external.length > 0 || externalError) && (
-              <>
-                <div className={styles.historyTitle}>
-                  <T>Sessions from other apps</T>
+        {visitedChat && (
+          <div className={styles.modePane} hidden={shellMode}>
+            {inline && (
+              <div className={styles.docked}>
+                <div className={styles.dockedBar}>
+                  <IconButton
+                    ref={historyRef}
+                    icon="history"
+                    title="Agent sessions"
+                    aria-haspopup="dialog"
+                    aria-expanded={historyOpen}
+                    onClick={() => {
+                      setSelected(new Set(docked ? [docked] : []));
+                      if (!historyOpen) setExternalShown(EXTERNAL_PAGE);
+                      setHistoryOpen((open) => !open);
+                    }}
+                  />
+                  <span
+                    className={styles.dockedTitle}
+                    title={dockedTitle ?? undefined}
+                    onPointerDown={(e) => docked && dragTask(e, docked)}
+                  >
+                    {homeOpen ? <T>New Agent Task</T> : dockedTitle}
+                  </span>
                 </div>
-                {externalError ? (
-                  <div className={styles.empty}>{externalError}</div>
-                ) : (
-                  <div className={styles.external}>
-                    {external.slice(0, externalShown).map((s, index) => {
-                      const key = externalKey(s.provider, s.sessionId);
-                      return (
-                        <div
-                          key={key}
-                          ref={index === externalShown - EXTERNAL_PAGE ? firstNewRow : undefined}
-                          tabIndex={-1}
-                          className={styles.row}
-                          {...tooltipAttrs(sessionTooltip(s, tx), undefined, true)}
-                        >
-                          <Icon name={agentIcon(s.provider, providers)} size={16} label={providerName(s.provider)} />
-                          <span className={styles.title}>{s.title}</span>
-                          {s.inUse && (
-                            <span className={styles.inUse} title={tx("Open in another app")}>
-                              <T>In use</T>
-                            </span>
-                          )}
-                          <span className={styles.age}>{s.updatedMs != null ? age(s.updatedMs) : null}</span>
+                <div className={styles.dockedSession}>
+                  {homeOpen ? (
+                    <HomeEditor docked />
+                  ) : (
+                    docked && (
+                      <SessionEditor
+                        docked
+                        input={{
+                          kind: SESSION_KIND,
+                          key: sessionKey(docked),
+                          data: { task: docked, title: tasks.get(docked)?.title },
+                        }}
+                      />
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+            {!inline && taskList}
+            {inline && (
+              <Popup
+                open={historyOpen && !shellMode}
+                anchor={historyRef}
+                onClose={() => setHistoryOpen(false)}
+                aria-label={tx("Agent sessions")}
+                className={styles.history}
+              >
+                <div className={styles.historyTitle}>
+                  <T>Agent sessions</T>
+                </div>
+                {taskList}
+                {(external.length > 0 || externalError) && (
+                  <>
+                    <div className={styles.historyTitle}>
+                      <T>Sessions from other apps</T>
+                    </div>
+                    {externalError ? (
+                      <div className={styles.empty}>{externalError}</div>
+                    ) : (
+                      <div className={styles.external}>
+                        {external.slice(0, externalShown).map((s, index) => {
+                          const key = externalKey(s.provider, s.sessionId);
+                          return (
+                            <div
+                              key={key}
+                              ref={index === externalShown - EXTERNAL_PAGE ? firstNewRow : undefined}
+                              tabIndex={-1}
+                              className={styles.row}
+                              {...tooltipAttrs(sessionTooltip(s, tx), undefined, true)}
+                            >
+                              <Icon name={agentIcon(s.provider, providers)} size={16} label={providerName(s.provider)} />
+                              <span className={styles.title}>{s.title}</span>
+                              {s.inUse && (
+                                <span className={styles.inUse} title={tx("Open in another app")}>
+                                  <T>In use</T>
+                                </span>
+                              )}
+                              <span className={styles.age}>{s.updatedMs != null ? age(s.updatedMs) : null}</span>
+                              <button
+                                type="button"
+                                className={styles.link}
+                                disabled={importing.has(key)}
+                                onClick={() => void importExternalSession(s.provider, s.sessionId).catch(() => {})}
+                              >
+                                <T>Import</T>
+                              </button>
+                              {s.forkable && (
+                                <button
+                                  type="button"
+                                  className={styles.link}
+                                  disabled={importing.has(key)}
+                                  title={tx("Fork into a new task")}
+                                  onClick={() =>
+                                    void forkExternalSession(
+                                      s.provider,
+                                      s.sessionId,
+                                      s.cwd ?? useProject.getState().project?.root ?? "",
+                                    ).catch(() => {})
+                                  }
+                                >
+                                  <T>Fork</T>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {external.length > externalShown && (
                           <button
                             type="button"
                             className={styles.link}
-                            disabled={importing.has(key)}
-                            onClick={() => void importExternalSession(s.provider, s.sessionId).catch(() => {})}
+                            onClick={() => void executeAction(SHOW_MORE_SESSIONS)}
                           >
-                            <T>Import</T>
+                            <T>Show more</T>
                           </button>
-                          {s.forkable && (
-                            <button
-                              type="button"
-                              className={styles.link}
-                              disabled={importing.has(key)}
-                              title={tx("Fork into a new task")}
-                              onClick={() =>
-                                void forkExternalSession(
-                                  s.provider,
-                                  s.sessionId,
-                                  s.cwd ?? useProject.getState().project?.root ?? "",
-                                ).catch(() => {})
-                              }
-                            >
-                              <T>Fork</T>
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                    {external.length > externalShown && (
-                      <button
-                        type="button"
-                        className={styles.link}
-                        onClick={() => void executeAction(SHOW_MORE_SESSIONS)}
-                      >
-                        <T>Show more</T>
-                      </button>
+                        )}
+                      </div>
                     )}
-                  </div>
+                  </>
                 )}
-              </>
+              </Popup>
             )}
-          </Popup>
-        )}
-          </>
+          </div>
         )}
       </div>
     </div>
