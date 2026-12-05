@@ -703,6 +703,10 @@ export function validateSettings(raw: Settings | unknown): ValidSettings {
       Object.entries(obj(root.languageServers)).map(([name, ls]) => [name, obj(ls) as LanguageServerEntry]),
     ),
     agents: {
+      viewMode: oneOf(agents.viewMode, ["chat", "shell"] as const, d.agents.viewMode),
+      shellAgent: str(agents.shellAgent, d.agents.shellAgent).trim(),
+      shellCommand: str(agents.shellCommand, d.agents.shellCommand).trim(),
+      shellArgs: stringList(agents.shellArgs),
       showContextUsage: bool(agents.showContextUsage, d.agents.showContextUsage),
       showWorkTime: bool(agents.showWorkTime, d.agents.showWorkTime),
       showUsageLimits: bool(agents.showUsageLimits, d.agents.showUsageLimits),

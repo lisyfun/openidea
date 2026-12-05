@@ -33,6 +33,7 @@ import {
   GROUP_DRAG,
   REGISTRY_PAGE,
   SESSION_KIND,
+  SHELL_PAGE,
   TASK_DRAG,
   age,
   backgroundTaskIcon,
@@ -84,6 +85,8 @@ import { useTaskList } from "./useTaskList";
 import { SessionEditor } from "./SessionEditor";
 import { HomeEditor } from "./HomeEditor";
 import { AgentsPhone } from "./AgentsPhone";
+import { AgentShellView } from "./AgentShellView";
+import { useAgentSettings } from "@/platform/agentSettings";
 import { useFormFactor } from "@/platform/formFactor";
 import { formatShortTimestamp, openAutomations, useAutomations, useAutomationsSync } from "./automationsModel";
 import styles from "./Agents.module.css";
@@ -102,6 +105,7 @@ const NO_PROJECTS: readonly string[] = [];
 export function AgentsHeaderActions() {
   const several = useWorkspaceProjects().length > 1;
   const byProject = useTaskListOptions((s) => s.groupByProject);
+  const shellMode = useAgentSettings().viewMode === "shell";
   return (
     <>
       {several && (
@@ -112,8 +116,18 @@ export function AgentsHeaderActions() {
           onClick={() => setTaskListOptions({ groupByProject: !byProject })}
         />
       )}
-      <IconButton icon="plus" action="agents.newTask" />
-      <IconButton icon="settings" title="Agent Settings" action="file.settings" actionArg={REGISTRY_PAGE} />
+      {shellMode ? (
+        <IconButton icon="toolwindow-agents" title="Chat Mode" action="agents.modeChat" />
+      ) : (
+        <IconButton icon="terminal" title="Shell Mode" action="agents.modeShell" />
+      )}
+      <IconButton icon="plus" action={shellMode ? "agents.newShellSession" : "agents.newTask"} />
+      <IconButton
+        icon="settings"
+        title={shellMode ? "Shell Mode Settings" : "Agent Settings"}
+        action="file.settings"
+        actionArg={shellMode ? SHELL_PAGE : REGISTRY_PAGE}
+      />
     </>
   );
 }
@@ -291,6 +305,7 @@ function AgentsDesktopView() {
   const [query, setQuery] = useState("");
   const { tasks, unread, organize, matches, pinned, custom, groups, swarmMembers } = useTaskList(query);
   const providers = useAgents((s) => s.providers);
+  const shellMode = useAgentSettings().viewMode === "shell";
   const docked = useAgents((s) => s.docked);
   const homeOpen = useAgents((s) => s.homeOpen);
   const automationsLoaded = useAutomations((s) => s.loaded);
@@ -547,10 +562,11 @@ function AgentsDesktopView() {
     }
   };
   useEffect(() => resetMouseSelecting, []);
-  // Dropping a session editor tab anywhere on the tool window docks it.
+  // Dropping a session editor tab anywhere on the tool window docks it (Chat Mode only).
   const viewRef = useRef<HTMLDivElement>(null);
   const [tabOver, setTabOver] = useState(false);
   useEffect(() => {
+    if (shellMode) return;
     const el = viewRef.current;
     if (!el) return;
     return registerDropTarget(el, {
@@ -563,7 +579,7 @@ function AgentsDesktopView() {
         if (task) void executeAction("agents.dockTask", task);
       },
     });
-  }, [loaded, error]);
+  }, [loaded, error, shellMode]);
   if (!loaded)
     return (
       <div className={styles.loading}>
@@ -1049,6 +1065,10 @@ function AgentsDesktopView() {
   return (
     <div ref={viewRef} className={clsx(styles.view, tabOver && styles.dropTarget)}>
       <div className={styles.content}>
+        {shellMode ? (
+          <AgentShellView />
+        ) : (
+          <>
         {inline && (
           <div className={styles.docked}>
             <div className={styles.dockedBar}>
@@ -1172,6 +1192,8 @@ function AgentsDesktopView() {
               </>
             )}
           </Popup>
+        )}
+          </>
         )}
       </div>
     </div>

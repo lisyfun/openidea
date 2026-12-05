@@ -11,6 +11,7 @@ import {
   OBSERVABILITY_PAGE,
   POLICY_PAGE,
   REGISTRY_PAGE,
+  SHELL_PAGE,
   SKILLS_PAGE,
   SWARM_PAGE,
 } from "./model";
@@ -89,6 +90,14 @@ export function activateSettingsPages(): () => void {
         "exec",
       ],
       component: lazyComponent(() => import("./AgentPolicyPage").then((m) => m.AgentPolicyPage)),
+    },
+    {
+      id: SHELL_PAGE,
+      title: "Shell Mode",
+      group: AGENTS_GROUP,
+      order: 461,
+      keywords: ["agent", "shell", "terminal", "cli", "pty", "mode", "command", "args", "claude", "codex", "gemini"],
+      component: lazyComponent(() => import("./AgentShellSettingsPage").then((m) => m.AgentShellSettingsPage)),
     },
     {
       id: MEMORY_PAGE,

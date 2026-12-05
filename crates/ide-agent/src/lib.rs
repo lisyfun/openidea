@@ -57,7 +57,7 @@ pub use mcp_registry::{
 };
 pub use model::*;
 pub use observability::*;
-pub use provider::{LoginLaunch, gh_authenticated_accounts, gh_login_launch};
+pub use provider::{LoginLaunch, ShellLaunch, gh_authenticated_accounts, gh_login_launch};
 pub use skill_installer::{
     InstallRemoteSkillRequest, RemoteSkillBrowseResult, RemoteSkillCandidate, RemoteSkillFile, RemoteSkillPreview,
     SkillScanWarning, SkillScanWarningKind,
@@ -97,6 +97,22 @@ pub fn login_launch_without_project(
 pub fn base_provider_id_without_project(custom_agents_dir: Option<&Path>, id: &str) -> String {
     let specs = provider::load(custom_agents_dir, None);
     specs.iter().find(|p| p.id == id).map_or(id, |p| p.base_id()).to_owned()
+}
+
+/// Resolves an agent's interactive CLI command for Shell mode without an open project.
+pub fn shell_launch_without_project(
+    custom_agents_dir: Option<&Path>,
+    secrets: Option<&dyn EnvSecrets>,
+    cwd: &Path,
+    id: Option<&str>,
+) -> IdeResult<ShellLaunch> {
+    let spec = provider::pick_shell_spec(provider::load(custom_agents_dir, secrets), id)?;
+    spec.shell_launch(cwd)
+}
+
+/// Resolves a custom Shell mode command override and appends `extra_args`.
+pub fn custom_shell_launch(command: &str, extra_args: &[String], cwd: &Path) -> IdeResult<ShellLaunch> {
+    provider::resolve_custom_shell_launch(command, extra_args, cwd)
 }
 
 /// Queries Copilot's default CLI sign-in status alongside authenticated `gh` accounts.
@@ -2350,6 +2366,12 @@ impl AgentManager {
         });
         let terminal_args = self.shared.terminal_auth_args.read().get(id).cloned();
         Ok(spec.executables(managed, &self.shared.paths.project_root, terminal_args.as_deref()))
+    }
+
+    /// Resolves the interactive CLI command for agent `id` (or the default installed agent) in Shell mode.
+    pub fn shell_launch(&self, id: Option<&str>, cwd: &Path) -> IdeResult<ShellLaunch> {
+        let spec = provider::pick_shell_spec(self.shared.paths.provider_specs(), id)?;
+        spec.shell_launch(cwd)
     }
 
     /// Queries Copilot's default CLI sign-in status alongside authenticated `gh` accounts.

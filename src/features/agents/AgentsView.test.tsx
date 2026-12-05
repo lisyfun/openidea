@@ -9,9 +9,11 @@ import { ask, confirm, showError } from "@/workbench/messages";
 import { promptInput } from "@/workbench/inputDialogs";
 import { ContextMenuHost, dragSession, hideContextMenu } from "@/ui";
 import { AgentsHeaderActions, AgentsView } from "./AgentsView";
-import { GROUP_DRAG, REGISTRY_PAGE, SESSION_KIND, TASK_DRAG } from "./model";
+import { GROUP_DRAG, REGISTRY_PAGE, SESSION_KIND, SHELL_PAGE, TASK_DRAG } from "./model";
 import { usePlatform } from "@/platform/platformInfo";
+import { useProject } from "@/platform/project";
 import { archiveTask, unarchiveTask, deleteTask, dockTask, openTask, useAgents } from "./store";
+import { disposeAllShellSessions } from "./shellSessions";
 import { taskActions, taskMenu, useAgentsHeaderMenu } from "./taskActions";
 import { EMPTY_AUTOMATION_SNAPSHOT, useAutomations } from "./automationsModel";
 import styles from "./Agents.module.css";
@@ -127,9 +129,12 @@ beforeEach(() => {
     homeOpen: false,
     sessionLocation: "editor",
   });
+  useProject.setState({ settings: null });
   dispose = registerActions(taskActions);
 });
 afterEach(() => {
+  disposeAllShellSessions();
+  useProject.setState({ settings: null });
   dispose();
   hideContextMenu();
   vi.restoreAllMocks();
@@ -150,11 +155,28 @@ it("removes the redundant Automations header button and opens Agent Settings fro
   const unregister = registerActions([{ id: "file.settings", title: "Settings…", run: settings }]);
   try {
     const { container } = render(<AgentsHeaderActions />);
-    expect(container.querySelectorAll("button")).toHaveLength(2);
+    expect(container.querySelectorAll("button")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Shell Mode" })).toHaveAttribute("data-tooltip", "Shell Mode");
     const gear = screen.getByRole("button", { name: "Agent Settings" });
     expect(gear).toHaveAttribute("data-tooltip", "Agent Settings");
     fireEvent.click(gear);
     expect(actions.executeAction).toHaveBeenCalledWith("file.settings", REGISTRY_PAGE);
+  } finally {
+    unregister();
+  }
+});
+
+it("shows Shell Mode settings on the gear and keeps the task list out of Shell Mode", async () => {
+  useProject.setState({ settings: { agents: { viewMode: "shell" } } as never });
+  const settings = vi.fn();
+  const unregister = registerActions([{ id: "file.settings", title: "Settings…", run: settings }]);
+  try {
+    setup();
+    expect(screen.getByRole("button", { name: "Chat Mode" })).toHaveAttribute("data-tooltip", "Chat Mode");
+    fireEvent.click(screen.getByRole("button", { name: "Shell Mode Settings" }));
+    expect(actions.executeAction).toHaveBeenCalledWith("file.settings", SHELL_PAGE);
+    expect(await screen.findByTestId("agent-shell-view")).toBeTruthy();
+    expect(screen.queryByRole("tree", { name: "Agent tasks" })).toBeNull();
   } finally {
     unregister();
   }
@@ -332,6 +354,9 @@ describe("Agents docked view", () => {
     useAgents.setState({ sessionLocation: "toolWindow" });
     const { result } = renderHook(() => useAgentsHeaderMenu());
     expect(result.current).toEqual([
+      { kind: "action", action: "agents.modeChat", icon: "", checked: true },
+      { kind: "action", action: "agents.modeShell", icon: "", checked: false },
+      { kind: "separator" },
       { kind: "action", action: "agents.useToolWindow", icon: "", checked: true },
       { kind: "action", action: "agents.useEditor", icon: "", checked: false },
       { kind: "separator" },

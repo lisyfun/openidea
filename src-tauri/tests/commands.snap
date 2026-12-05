@@ -133,6 +133,7 @@ agent_swarm_rename                           always             project_host bin
 agent_swarm_resume                           trusted            project_host bindings sync
 agent_swarm_stop                             always             project_host bindings sync
 agent_swarm_switch_model                     trusted            project_host bindings async
+agent_terminal_spawn                         outside_restricted project_host bindings async
 agent_test_model                             trusted            project_host bindings async
 agent_test_model_service                     trusted            project_host bindings async
 agent_unaccept_changes                       trusted            project_host bindings async

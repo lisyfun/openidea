@@ -7,6 +7,7 @@ import type {
   RunConfig,
   RunId,
   SearchQuery,
+  TerminalId,
 } from "@/bindings";
 import { notifyEach } from "@/platform/listeners";
 import type { MenuItem } from "@/ui/Menu";
@@ -65,7 +66,7 @@ export interface NotificationService {
   expire?(key: string): void;
 }
 
-/** A terminal widget (xterm) embedded in another view, e.g. a Run console emulating a terminal. */
+/** A terminal widget (xterm) embedded in another view, e.g. a Run console or AI Agent Shell mode. */
 export interface EmbeddedTerminal {
   write(data: string): void;
   clear(): void;
@@ -73,6 +74,15 @@ export interface EmbeddedTerminal {
   /** Re-measures the host element (after it was shown or resized). */
   fit(): void;
   dispose(): void;
+  readonly cols?: number;
+  readonly rows?: number;
+  /** Moves the live terminal host into `container` without losing xterm state. */
+  attach?(container: HTMLElement): void;
+  /** Detaches the terminal host from `container` (or its current parent) without disposing xterm. */
+  detach?(container?: HTMLElement): void;
+  scrollToBottom?(): void;
+  hasSelection?(): boolean;
+  copySelection?(): Promise<boolean>;
 }
 
 export interface EmbeddedTerminalOptions {
@@ -82,10 +92,17 @@ export interface EmbeddedTerminalOptions {
   /** Directory relative file links resolve against. */
   cwd?: string;
   "aria-label"?: string;
+  /**
+   * Full interactive terminal mode (Shadow DOM, deferred open on 0×0, attach/detach across
+   * unmounts, full IME, and IDE shortcut override routing without setting `terminalFocus`).
+   */
+  interactive?: boolean;
+  /** Optional live PTY id getter for image/file paste via `term_store_image`. */
+  clipboardTarget?: () => TerminalId | string | null;
 }
 
 export type EmbeddedTerminalFactory = (
-  host: HTMLElement,
+  host: HTMLElement | null,
   options: EmbeddedTerminalOptions,
 ) => Promise<EmbeddedTerminal>;
 

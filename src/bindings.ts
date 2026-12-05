@@ -418,6 +418,16 @@ export const commands = {
 	/**  Lists models without sending a prompt or saving edits. */
 	agentTestModelService: (service: AiService) => typedError<string[], IdeError>(__TAURI_INVOKE("agent_test_model_service", { service })),
 	/**
+	 *  Starts an interactive AI agent CLI, custom command, or system shell in an IDE-managed PTY
+	 *  for the Agents tool window's Shell mode, streaming output and exit code on `on_event`.
+	 * 
+	 *  Resolution order:
+	 *  1. Non-empty `command` overrides the executable (split on whitespace/quotes unless it matches an executable path), with `args` appended.
+	 *  2. `provider_id == Some("system")` (or configured `agents.shellAgent == "system"` when neither `command` nor `provider_id` is given) spawns the user's login shell.
+	 *  3. Explicit `provider_id`, or when both `command` and `provider_id` are omitted: `agents.shellCommand`, else `agents.shellAgent`, else the first installed agent.
+	 */
+	agentTerminalSpawn: (providerId: string | null, command: string | null, args: string[], cwd: string | null, cols: number, rows: number, onEvent: Channel<AgentTerminalEvent>) => typedError<AgentTerminalInfo, IdeError>(__TAURI_INVOKE("agent_terminal_spawn", { providerId, command, args, cwd, cols, rows, onEvent })),
+	/**
 	 *  Undo Accept: puts back the bytes `agent_accept_changes` replaced in the local checkout,
 	 *  leaving untouched any file edited by the user afterwards.
 	 */
@@ -5946,6 +5956,20 @@ export type AgentSettings_Deserialize = {
 	swarm?: AgentSwarmSettings_Deserialize,
 	/**  Agent execution observability, dead-weight thresholds, and opt-in OTLP export (`[agents.observability]`). */
 	observability?: AgentObservabilitySettings_Deserialize,
+	/**  Whether the Agents tool window opens in structured Chat mode or interactive Shell mode. */
+	viewMode?: AgentViewMode,
+	/**
+	 *  Default agent launched in Shell mode: a provider id, `"system"` for the user's shell,
+	 *  or empty to follow the default installed agent.
+	 */
+	shellAgent?: string,
+	/**
+	 *  Custom command overriding the Shell mode executable; empty auto-resolves the selected agent's CLI.
+	 *  User settings only.
+	 */
+	shellCommand?: string,
+	/**  Extra CLI arguments appended when launching an agent in Shell mode. User settings only. */
+	shellArgs?: string[],
 };
 
 /**  Settings › Agents: what the conversation shows and how messages are sent. */
@@ -6060,6 +6084,20 @@ export type AgentSettings_Serialize = {
 	swarm: AgentSwarmSettings_Serialize,
 	/**  Agent execution observability, dead-weight thresholds, and opt-in OTLP export (`[agents.observability]`). */
 	observability: AgentObservabilitySettings_Serialize,
+	/**  Whether the Agents tool window opens in structured Chat mode or interactive Shell mode. */
+	viewMode: AgentViewMode,
+	/**
+	 *  Default agent launched in Shell mode: a provider id, `"system"` for the user's shell,
+	 *  or empty to follow the default installed agent.
+	 */
+	shellAgent: string,
+	/**
+	 *  Custom command overriding the Shell mode executable; empty auto-resolves the selected agent's CLI.
+	 *  User settings only.
+	 */
+	shellCommand: string,
+	/**  Extra CLI arguments appended when launching an agent in Shell mode. User settings only. */
+	shellArgs: string[],
 };
 
 /**  One discovered skill: a folder with a `SKILL.md`. */
@@ -6586,6 +6624,17 @@ export type AgentTask_Serialize = {
 	remote?: TaskRemote | null,
 };
 
+/**  Output and completion of an interactive agent shell PTY started by the IDE. */
+export type AgentTerminalEvent = { type: "output"; data: string } | { type: "exited"; code: number | null };
+
+/**  Metadata of a spawned interactive agent shell PTY. */
+export type AgentTerminalInfo = {
+	id: TerminalId,
+	program: string,
+	cwd: IpcPath,
+	label: string,
+};
+
 /**  Token pricing (Credits per 1M tokens) and context window capacity for one tier. */
 export type AgentTokenPricing = {
 	input: number | null,
@@ -6688,6 +6737,8 @@ export type AiService = {
 	apiKey: string | null,
 	hasKey: boolean,
 };
+/**  How the Agents tool window opens: structured conversation or interactive CLI terminal. */
+export type AgentViewMode = "chat" | "shell";
 
 export type AmendTarget = {
 	commit: string,

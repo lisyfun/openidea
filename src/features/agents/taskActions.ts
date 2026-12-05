@@ -16,6 +16,7 @@ import {
   isWaitingForNetwork,
   SESSION_KIND,
 } from "./model";
+import { useAgentSettings } from "@/platform/agentSettings";
 import { groupNameError, type OrganizeGroup } from "./organize";
 import {
   archiveTask,
@@ -61,13 +62,25 @@ import {
   useAutomations,
 } from "./automationsModel";
 
-/** The Agents tool window's options menu: where conversations open, a new list group, importing sessions. */
+/** The Chat / Shell mode radio pair, shared by the header menu and the tool window title. */
+function useAgentModeItems(): MenuItem[] {
+  const viewMode = useAgentSettings().viewMode;
+  return [
+    { kind: "action", action: "agents.modeChat", icon: "", checked: viewMode === "chat" },
+    { kind: "action", action: "agents.modeShell", icon: "", checked: viewMode === "shell" },
+  ];
+}
+
+/** The Agents tool window's options menu: its view mode, where conversations open, a new list group, importing sessions. */
 export function useAgentsHeaderMenu(): MenuItem[] {
   const location = useAgents((s) => s.sessionLocation);
   const runFilter = useAutomations((s) => s.automatedRunFilter);
+  const modeItems = useAgentModeItems();
   // A phone shows conversations on its Agents page only (`sessionLocation()`).
   const phone = useFormFactor((s) => s.formFactor === "phone");
   return [
+    ...modeItems,
+    { kind: "separator" },
     // A radio pair: check marks only, no action icons beside them.
     ...(phone
       ? []
@@ -110,6 +123,11 @@ export function useAgentsHeaderMenu(): MenuItem[] {
     { kind: "action", action: "agents.newTaskGroup", label: "New Group…", icon: "plus" },
     { kind: "action", action: "agents.importSessions", icon: "download" },
   ];
+}
+
+/** The tool window title's view switcher: Chat Mode / Shell Mode. */
+export function useAgentsTitleMenu(): { label: string; items: MenuItem[] } {
+  return { label: "Agents", items: useAgentModeItems() };
 }
 
 export const canArchive = (task: AgentTask) => !isBusy(task.status) && task.status !== "archived";

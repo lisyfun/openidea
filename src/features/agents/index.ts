@@ -38,6 +38,7 @@ import { NewTaskTitleItem } from "./NewTaskTitleItem";
 import { activateSettingsPages } from "./settingsPages";
 import { loadHomeDir } from "./home";
 import {
+  AGENT_SHELL_KIND,
   AUTOMATIONS_KIND,
   CHANGES_KIND,
   USAGE_KIND,
@@ -52,6 +53,7 @@ import {
   TASK_DRAG,
   TOOL_WINDOW,
   isInterrupted,
+  shellIcon,
 } from "./model";
 import { collectBatchTasks } from "./compareModel";
 import {
@@ -114,6 +116,7 @@ import {
   taskActions,
   trackComparisonAvailability,
   useAgentsHeaderMenu,
+  useAgentsTitleMenu,
 } from "./taskActions";
 import { installReadAloud } from "./readAloud";
 import { replyActions } from "./replyActions";
@@ -121,6 +124,16 @@ import { copyImageAction } from "./imageActions";
 import { watchTaskbarFlash } from "./taskbarFlash";
 import { activateTaskWindows, moveTaskToWindow, prepareTaskWindowInput, taskTabClosed } from "./taskWindows";
 import { auxiliaryWindow } from "@/platform/auxWindow";
+import { setAgentViewMode } from "@/platform/agentSettings";
+import {
+  createShellSession,
+  disposeAllShellSessions,
+  shellInput,
+  shellSessionId,
+  shellTabClosed,
+  syncShellProject,
+  useAgentShell,
+} from "./shellSessions";
 
 export { activateSettingsPages } from "./settingsPages";
 
@@ -185,6 +198,7 @@ export function activate(): () => void {
   let prevLocation = projectLocation(useProject.getState().project?.root);
   let prevSession = useRemote.getState().session;
   sync(useProject.getState().project?.root);
+  if (!auxiliaryWindow()) syncShellProject(projectLocation(useProject.getState().project?.root));
   const disposers = [
     activateTaskWindows(),
     trackAutomationPromptDirty(),
@@ -235,6 +249,10 @@ export function activate(): () => void {
         ])
       : () => {},
     useProject.subscribe((s, prev) => {
+      // Shell Mode PTYs belong to the project that started them; its sessions are remembered there.
+      // Agent windows host conversations, not shells, so only the main window restores them.
+      if (s.project?.root !== prev.project?.root && !auxiliaryWindow())
+        syncShellProject(projectLocation(s.project?.root));
       if (s.project !== prev.project) {
         const nextLocation = projectLocation(s.project?.root);
         const nextSession = useRemote.getState().session;
@@ -262,6 +280,7 @@ export function activate(): () => void {
       order: 0.5,
       component: lazyComponent(() => import("./AgentsView").then((m) => m.AgentsView), { prefetch: true }),
       headerMenu: useAgentsHeaderMenu,
+      titleMenu: useAgentsTitleMenu,
       plainTitle: true,
       headerActions: lazyComponent(() => import("./AgentsView").then((m) => m.AgentsHeaderActions)),
       useBadge: () => {
@@ -445,6 +464,46 @@ export function activate(): () => void {
       onClose: (input) => releaseClosedTaskCache((input.data as { task: string }).task),
     }),
     registerEditorKind({
+      kind: AGENT_SHELL_KIND,
+      component: lazyComponent(() => import("./AgentShellEditor").then((m) => m.AgentShellEditor)),
+      title: (input) => {
+        const id = shellSessionId(input);
+        return useAgentShell.getState().sessions.find((s) => s.id === id)?.label ?? "Shell";
+      },
+      icon: (input) => {
+        const id = shellSessionId(input);
+        const session = useAgentShell.getState().sessions.find((s) => s.id === id);
+        return session ? shellIcon(session) : "terminal";
+      },
+      // One PTY and xterm per session: a split opens another session instead of a second view.
+      singleton: true,
+      // Saved with the editor session and relaunched, with its conversation when the CLI can continue it.
+      restorable: true,
+      splitInput: (input) => {
+        const id = shellSessionId(input);
+        const session = useAgentShell.getState().sessions.find((s) => s.id === id);
+        if (!session) return null;
+        return shellInput(
+          createShellSession(
+            { providerId: session.providerId, command: session.command, args: session.baseArgs, cwd: session.cwd },
+            { open: false },
+          ),
+        );
+      },
+      // A tab whose session is gone (project switch) has nothing left to show.
+      canNavigate: (input) => {
+        const id = shellSessionId(input);
+        return id !== null && useAgentShell.getState().sessions.some((s) => s.id === id);
+      },
+      // A running CLI asks before the tab closes; the answer ends its PTY.
+      isBusy: (input) => {
+        const id = shellSessionId(input);
+        const status = useAgentShell.getState().sessions.find((s) => s.id === id)?.status;
+        return status === "running" || status === "starting";
+      },
+      onClose: (input) => shellTabClosed(input),
+    }),
+    registerEditorKind({
       kind: HOME_KIND,
       component: lazyComponent(() => import("./HomeEditor").then((m) => m.HomeEditor), { prefetch: true }),
       title: () => "New Agent Task",
@@ -614,6 +673,59 @@ export function activate(): () => void {
         when: "projectOpen",
         keywords: ["observability", "analytics", "telemetry", "otel", "mcp", "skills", "memory", "plugins"],
         run: () => openWorkspaceObservability(),
+      },
+      {
+        id: "agents.modeChat",
+        title: "Chat Mode",
+        description: "Shows agent conversations in the Agents tool window; live Shell Mode sessions keep running.",
+        category: "Agents",
+        icon: "toolwindow-agents",
+        when: "projectOpen",
+        keywords: ["agent", "chat", "conversation", "mode", "view"],
+        run: async () => {
+          await setAgentViewMode("chat").catch((e: unknown) => console.warn("cannot switch agent view mode", e));
+          toolWindowService().show(TOOL_WINDOW, true);
+        },
+      },
+      {
+        id: "agents.modeShell",
+        title: "Shell Mode",
+        description: "Lists live Shell Mode sessions and opens each one in an editor tab of the main window.",
+        category: "Agents",
+        icon: "terminal",
+        when: "projectOpen",
+        keywords: ["agent", "shell", "terminal", "cli", "mode", "view"],
+        run: async () => {
+          await setAgentViewMode("shell").catch((e: unknown) => console.warn("cannot switch agent view mode", e));
+          toolWindowService().show(TOOL_WINDOW, true);
+        },
+      },
+      {
+        id: "agents.toggleViewMode",
+        title: "Toggle Agents View Mode",
+        description: "Switches the Agents tool window between Chat Mode and Shell Mode.",
+        category: "Agents",
+        icon: "layout",
+        when: "projectOpen",
+        keywords: ["agent", "chat", "shell", "terminal", "mode", "view", "toggle"],
+        run: async () => {
+          const current = useProject.getState().settings?.agents?.viewMode;
+          const next = current === "shell" ? "chat" : "shell";
+          await setAgentViewMode(next).catch((e: unknown) => console.warn("cannot switch agent view mode", e));
+          toolWindowService().show(TOOL_WINDOW, true);
+        },
+      },
+      {
+        id: "agents.newShellSession",
+        title: "New Shell Session",
+        description: "Opens a new interactive AI agent CLI or system shell in an editor tab of the main window.",
+        category: "Agents",
+        icon: "terminal",
+        when: "projectOpen",
+        keywords: ["agent", "shell", "terminal", "cli", "session", "tab"],
+        run: () => {
+          createShellSession();
+        },
       },
       {
         id: "agents.newTask",
@@ -843,6 +955,7 @@ export function activate(): () => void {
   return () => {
     provideAgentsService(undefined);
     disposers.reverse().forEach((d) => d());
+    disposeAllShellSessions();
     disconnect();
   };
 }

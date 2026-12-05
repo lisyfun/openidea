@@ -218,7 +218,7 @@ struct ShutdownWork {
     debug: Option<(Arc<ide_dap::DebugManager>, String, Option<std::path::PathBuf>)>,
     agents: Vec<Arc<ide_agent::AgentManager>>,
     agent_reason: ide_agent::AgentShutdownReason,
-    terminals: Option<ide_terminal::DetachedTerminals>,
+    terminals: Vec<ide_terminal::DetachedTerminals>,
     processes: Option<ide_run::DetachedProcessKills>,
     retired: Option<Arc<Project>>,
 }
@@ -688,8 +688,11 @@ impl Host {
         // Detach runs and terminals synchronously so a new project opened in the same window
         // never collides with them, then terminate them and shut down agents on the background thread.
         let processes = self.processes.detach_project_kills(&project.root);
-        let mut terminals = self.terminals.detach_key(project.views.key());
-        terminals.extend(self.terminals.detach_key(self.owner_window(window)));
+        let mut window_terminals = self.terminals.detach_key(project.views.key());
+        let owner = self.owner_window(window);
+        window_terminals.extend(self.terminals.detach_key(owner));
+        window_terminals.extend(self.terminals.detach_key(&format!("agent-shell:{owner}")));
+        let terminals = vec![window_terminals];
         let root = (!project.light).then(|| project.root.clone());
         let shutdown_agents = if !project.light
             && self.automations.retain_on_window_close(self, &project.root, &project.agents, agent_reason)
@@ -709,7 +712,7 @@ impl Host {
             debug: Some((self.debugger.clone(), window.to_owned(), (!background).then(|| project.root.clone()))),
             agents: shutdown_agents,
             agent_reason,
-            terminals: Some(terminals),
+            terminals,
             processes: Some(processes),
             retired: Some(project),
         });
@@ -766,7 +769,7 @@ impl Host {
             if let Some(processes) = work.processes {
                 processes.kill();
             }
-            if let Some(terminals) = work.terminals {
+            for terminals in work.terminals {
                 terminals.terminate();
             }
             let agents = (!work.agents.is_empty()).then(|| {
@@ -889,7 +892,7 @@ impl Host {
                 debug: None,
                 agents: projects.iter().map(|project| project.agents.clone()).collect(),
                 agent_reason,
-                terminals: None,
+                terminals: Vec::new(),
                 processes: None,
                 retired: None,
             }));
