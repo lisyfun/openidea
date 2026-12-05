@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
     emitData: (data: string) => void;
   },
   resizeCallback: null as null | (() => void),
+  oscHandlers: new Map<number, (data: string) => boolean | void>(),
   loaderRuntime: null as null | Record<string, unknown>,
 }));
 
@@ -46,7 +47,12 @@ vi.mock("@xterm/xterm", () => ({
     textarea?: HTMLTextAreaElement;
     modes = { bracketedPasteMode: false, showCursor: true };
     buffer = { active: { baseY: 0, viewportY: 0, cursorX: 0, getLine: () => undefined } };
-    parser = { registerOscHandler: () => ({ dispose() {} }) };
+    parser = {
+      registerOscHandler: (code: number, handler: (data: string) => boolean | void) => {
+        state.oscHandlers.set(code, handler);
+        return { dispose() {} };
+      },
+    };
     private dataListeners: Array<(d: string) => void> = [];
     constructor(options: ITerminalOptions) {
       this.options = { ...options };
@@ -183,6 +189,7 @@ beforeEach(() => {
   state.rows = 30;
   state.lastTerm = null;
   state.resizeCallback = null;
+  state.oscHandlers.clear();
   state.loaderRuntime = {
     sessionFromElement: () => undefined,
     cliSessionFromElement: () => undefined,
@@ -482,6 +489,29 @@ describe("interactive embedded terminal", () => {
       expect(state.lastTerm!.options.cursorBlink).toBe(false);
       expect(state.lastTerm!.options.macOptionIsMeta).toBe(true);
       expect(state.lastTerm!.options.theme).toEqual({ background: "#111111" });
+    } finally {
+      term.dispose();
+    }
+  });
+
+  it("reports the window title the program in the terminal sets", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const onTitle = vi.fn();
+    const term = createEmbeddedTerminal(container, {
+      interactive: true,
+      onData: vi.fn(),
+      onResize: vi.fn(),
+      onTitle,
+    });
+    try {
+      const host = container.firstElementChild as HTMLElement;
+      setBox(host, 600, 300);
+      term.fit();
+
+      expect(state.oscHandlers.get(0)?.("Claude Code")).toBe(true);
+      expect(state.oscHandlers.get(2)?.("Fix the shell gap")).toBe(true);
+      expect(onTitle.mock.calls).toEqual([["Claude Code"], ["Fix the shell gap"]]);
     } finally {
       term.dispose();
     }

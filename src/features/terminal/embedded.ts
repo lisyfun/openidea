@@ -32,7 +32,7 @@ import { LINK_HANDLER, fontFor, openExternal, openFileLink } from "./session";
 import { MIN_CONTRAST_RATIO, readLinkColor, readTerminalTheme, remeasureWhenFontsLoad } from "./theme";
 import { installLinkHighlights, xtermLinksAt, type LinkHighlightController } from "./linkHighlights";
 import { installModifierPathLinks, type ModifierPathLinksController } from "./pathLinks";
-import { createXterm } from "./xterm";
+import { attachConnectedMeasureCanvases, createXterm } from "./xterm";
 
 export interface InteractiveEmbeddedHandle {
   readonly hasSelection: boolean;
@@ -228,6 +228,15 @@ export function createEmbeddedTerminal(
   ];
 
   if (interactive) {
+    // The program's own window title (Claude Code, OpenCode, a shell's precmd hook): the
+    // owner follows it live instead of showing a fixed name.
+    if (opts.onTitle && term.parser?.registerOscHandler) {
+      const onTitle = (data: string) => {
+        opts.onTitle?.(data);
+        return true;
+      };
+      disposables.push(term.parser.registerOscHandler(0, onTitle), term.parser.registerOscHandler(2, onTitle));
+    }
     if (term.parser?.registerOscHandler) {
       disposables.push(
         term.parser.registerOscHandler(52, (data) => {
@@ -331,6 +340,7 @@ export function createEmbeddedTerminal(
       screenEl = screen;
     }
     term.open(screenEl);
+    attachConnectedMeasureCanvases(term);
     installDomRowCache(term);
     opened = true;
     if (opts["aria-label"]) term.textarea?.setAttribute("aria-label", opts["aria-label"]);
@@ -364,6 +374,24 @@ export function createEmbeddedTerminal(
     processResize.cancel();
     fitter.schedule();
   };
+
+  if (interactive && typeof window !== "undefined") {
+    // The pane's ResizeObserver can miss a window the webview only lays out again when it is
+    // unoccluded, leaving the grid sized for the pane it had before; fit on the window's own
+    // signals too.
+    const onWindowResize = () => scheduleFit();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") scheduleFit();
+    };
+    window.addEventListener("resize", onWindowResize);
+    document.addEventListener("visibilitychange", onVisibility);
+    disposables.push({
+      dispose: () => {
+        window.removeEventListener("resize", onWindowResize);
+        document.removeEventListener("visibilitychange", onVisibility);
+      },
+    });
+  }
 
   const applySettings = (t: TerminalSettingsValid) => {
     const nextFont = fontFor(t);
