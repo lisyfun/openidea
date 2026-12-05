@@ -1,11 +1,16 @@
 /** Settings › Agents, with the defaults filled in. */
 import { useMemo } from "react";
-import type { AgentSettings } from "@/bindings";
+import type { AgentSettings, AgentViewMode } from "@/bindings";
+import { call, commands } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 
 export type ResolvedAgentSettings = Required<AgentSettings>;
 
 export const AGENT_SETTINGS_DEFAULTS: ResolvedAgentSettings = {
+  viewMode: "chat",
+  shellAgent: "",
+  shellCommand: "",
+  shellArgs: [],
   showContextUsage: true,
   showWorkTime: true,
   showUsageLimits: true,
@@ -71,4 +76,11 @@ export function resolveAgentSettings(s: AgentSettings | null | undefined): Resol
 export function useAgentSettings(): ResolvedAgentSettings {
   const s = useProject((p) => p.settings?.agents);
   return useMemo(() => resolveAgentSettings(s), [s]);
+}
+
+/** Switches the Agents tool window between Chat Mode and Shell Mode (Settings › Agents › Shell Mode). */
+export async function setAgentViewMode(mode: AgentViewMode): Promise<void> {
+  useProject.setState({
+    settings: await call(commands.settingsSet("global", "agents.viewMode", JSON.stringify(mode))),
+  });
 }

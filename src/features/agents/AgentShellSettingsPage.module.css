@@ -1,0 +1,106 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: var(--fs-ui);
+  color: var(--fg);
+}
+
+.lead {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 22px;
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.sectionRule {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.sectionBody {
+  padding-left: var(--space-4);
+}
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(150px, max-content) minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.label {
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.control {
+  min-width: 0;
+}
+
+.select {
+  max-width: 340px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 440px;
+  min-width: 0;
+}
+
+.field > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.rowHint {
+  grid-column: 2;
+  margin: 0 0 var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  grid-column: 2;
+  margin: 0 0 var(--space-1);
+  color: var(--danger);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+}
+
+@media (max-width: 520px) {
+  .form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .label {
+    white-space: normal;
+  }
+
+  .rowHint,
+  .error {
+    grid-column: 1;
+  }
+}

@@ -21,6 +21,8 @@ export const TASK_DRAG = "application/x-openidea-agent-task";
 export const GROUP_DRAG = "application/x-openidea-agent-group";
 /** Settings › Agents › Agent Setup. */
 export const REGISTRY_PAGE = "agents.list";
+/** Settings › Agents › Shell Mode. */
+export const SHELL_PAGE = "agents.shell";
 /** The Settings folder holding the agent pages. */
 export const AGENTS_GROUP = "Agents";
 /** Settings › Agents › Agent Plugins: composite agent bundles (skills, MCP, rules, hooks). */
@@ -46,6 +48,15 @@ export const sessionKey = (task: string) => `agent:${task}`;
 /** A task's Changes editor tab: its changed files and their diffs. */
 export const CHANGES_KIND = "agent-changes";
 export const changesKey = (task: string) => `agent-changes:${task}`;
+/** A Shell Mode session's editor tab. */
+export const AGENT_SHELL_KIND = "agent-shell";
+export const shellKey = (id: string) => `agent-shell:${id}`;
+
+/** Tab icon of a Shell Mode session: the agent's own icon, `terminal` for a plain shell. */
+export function shellIcon(session: { providerId: string | null; command: string | null }): string {
+  if (session.providerId === "system" || (!session.providerId && session.command)) return "terminal";
+  return session.providerId ? providerIcon(session.providerId) : "terminal";
+}
 
 export const SWARM_KIND = "agent-swarm";
 export const swarmKey = (id: string) => `agent-swarm:${id}`;

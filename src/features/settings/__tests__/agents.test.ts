@@ -4,6 +4,10 @@ import { validateSettings } from "../model/schema";
 describe("agent chat settings", () => {
   it("defaults every meter but the cost to on and keeps stored values", () => {
     expect(validateSettings({}).agents).toEqual({
+      viewMode: "chat",
+      shellAgent: "",
+      shellCommand: "",
+      shellArgs: [],
       showContextUsage: true,
       showWorkTime: true,
       showUsageLimits: true,
@@ -132,6 +136,38 @@ describe("agent chat settings", () => {
       misfirePolicy: "skip",
       autoCleanWorktrees: true,
       maxDirtyWorktrees: 50,
+    });
+  });
+
+  it("validates Shell Mode settings and falls back on invalid values", () => {
+    const valid = validateSettings({
+      agents: {
+        viewMode: "shell",
+        shellAgent: "  claude  ",
+        shellCommand: "  /usr/local/bin/claude  ",
+        shellArgs: ["--model", "sonnet", "", 42, "  "],
+      },
+    }).agents;
+    expect(valid).toMatchObject({
+      viewMode: "shell",
+      shellAgent: "claude",
+      shellCommand: "/usr/local/bin/claude",
+      shellArgs: ["--model", "sonnet"],
+    });
+
+    const invalid = validateSettings({
+      agents: {
+        viewMode: "terminal",
+        shellAgent: 123,
+        shellCommand: null,
+        shellArgs: "--flag",
+      },
+    }).agents;
+    expect(invalid).toMatchObject({
+      viewMode: "chat",
+      shellAgent: "",
+      shellCommand: "",
+      shellArgs: [],
     });
   });
 });

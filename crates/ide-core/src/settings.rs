@@ -197,6 +197,24 @@ pub struct AgentSettings {
     #[serde(deserialize_with = "or_default")]
     #[specta(type = AgentSwarmSettings)]
     pub swarm: AgentSwarmSettings,
+    /// Whether the Agents tool window opens in structured Chat mode or interactive Shell mode.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = AgentViewMode)]
+    pub view_mode: AgentViewMode,
+    /// Default agent launched in Shell mode: a provider id, `"system"` for the user's shell,
+    /// or empty to follow the default installed agent.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = String)]
+    pub shell_agent: String,
+    /// Custom command overriding the Shell mode executable; empty auto-resolves the selected agent's CLI.
+    /// User settings only.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = String)]
+    pub shell_command: String,
+    /// Extra CLI arguments appended when launching an agent in Shell mode. User settings only.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = Vec<String>)]
+    pub shell_args: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -237,6 +255,10 @@ impl Default for AgentSettings {
             plugins: AgentPluginSettings::default(),
             automations: AgentAutomationSettings::default(),
             swarm: AgentSwarmSettings::default(),
+            view_mode: AgentViewMode::Chat,
+            shell_agent: String::new(),
+            shell_command: String::new(),
+            shell_args: Vec::new(),
         }
     }
 }
@@ -557,6 +579,15 @@ where
             _ => None,
         })
         .collect())
+}
+
+/// How the Agents tool window opens: structured conversation or interactive CLI terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentViewMode {
+    #[default]
+    Chat,
+    Shell,
 }
 
 /// How the agent's reasoning shows.
@@ -2912,6 +2943,37 @@ mod tests {
             settings.agents.defaults,
             BTreeMap::from([("claude".into(), BTreeMap::from([("model".into(), "opus".into())]))])
         );
+    }
+
+    #[test]
+    fn agent_shell_mode_settings_default_and_round_trip() {
+        let old: Settings = serde_json::from_str(r#"{"agents":{"showCost":true}}"#).unwrap();
+        assert_eq!(old.agents.view_mode, AgentViewMode::Chat);
+        assert!(old.agents.shell_agent.is_empty());
+        assert!(old.agents.shell_command.is_empty());
+        assert!(old.agents.shell_args.is_empty());
+
+        let bad: Settings = serde_json::from_str(
+            r#"{"agents":{"viewMode":"bogus","shellAgent":42,"shellCommand":true,"shellArgs":"--bad"}}"#,
+        )
+        .unwrap();
+        assert_eq!(bad.agents.view_mode, AgentViewMode::Chat);
+        assert!(bad.agents.shell_agent.is_empty());
+        assert!(bad.agents.shell_command.is_empty());
+        assert!(bad.agents.shell_args.is_empty());
+
+        let mut settings = Settings::default();
+        settings.agents.view_mode = AgentViewMode::Shell;
+        settings.agents.shell_agent = "codex".into();
+        settings.agents.shell_command = "/usr/local/bin/codex".into();
+        settings.agents.shell_args = vec!["--full-auto".into(), "-m".into(), "o3".into()];
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["agents"]["viewMode"], "shell");
+        assert_eq!(json["agents"]["shellAgent"], "codex");
+        assert_eq!(json["agents"]["shellCommand"], "/usr/local/bin/codex");
+        assert_eq!(json["agents"]["shellArgs"], serde_json::json!(["--full-auto", "-m", "o3"]));
+        let restored: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.agents, settings.agents);
     }
 
     #[test]

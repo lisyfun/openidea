@@ -873,6 +873,24 @@ pub enum AgentLoginEvent {
     Exited { code: Option<i32> },
 }
 
+/// Output and completion of an interactive agent shell PTY started by the IDE.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AgentTerminalEvent {
+    Output { data: String },
+    Exited { code: Option<i32> },
+}
+
+/// Metadata of a spawned interactive agent shell PTY.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTerminalInfo {
+    pub id: ide_core::TerminalId,
+    pub program: String,
+    pub cwd: IpcPath,
+    pub label: String,
+}
+
 /// Where an agent comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]

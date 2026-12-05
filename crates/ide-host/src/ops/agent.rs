@@ -10,9 +10,9 @@ use ide_agent::{
     AgentEvent, AgentLoginEvent, AgentMarketplaceBrowseResult, AgentMemoryCatalog, AgentMemoryOverrides,
     AgentMemorySettings, AgentModelCatalog, AgentPluginCatalog, AgentPluginPreview, AgentPluginSettings, AgentProbe,
     AgentPrompt, AgentProvider, AgentProviderMemoryPolicy, AgentQueued, AgentRecoveryReport, AgentSkillMode,
-    AgentSkillPolicy, AgentSkillState, AgentTask, AutoMemoryMode, AutomationRun, AutomationRunsPage,
-    AutomationSnapshot, AutomationTrigger, AutomationWorkspace, CopilotAuthStatus, CreateAgentMemoryInput,
-    CreateSessionScheduleInput, CustomAgentInput, ExternalSession, InstallAgentPluginRequest,
+    AgentSkillPolicy, AgentSkillState, AgentTask, AgentTerminalEvent, AgentTerminalInfo, AutoMemoryMode, AutomationRun,
+    AutomationRunsPage, AutomationSnapshot, AutomationTrigger, AutomationWorkspace, CopilotAuthStatus,
+    CreateAgentMemoryInput, CreateSessionScheduleInput, CustomAgentInput, ExternalSession, InstallAgentPluginRequest,
     InstallRemoteSkillRequest, Isolation, LoginLaunch, McpExternalSource, McpImportSelection, McpProbeResult,
     McpRegistryPage, McpScope, McpServer, McpServerInput, McpTransport, NewAgentTask, PromoteAgentMemoryInput,
     RemoteSkillBrowseResult, RemoteSkillPreview, SaveAutomationInput, SessionSchedule, SkillsPolicy,
@@ -324,6 +324,180 @@ pub async fn agent_gh_login_spawn(
     let mut launch = host.blocking(ide_agent::gh_login_launch).await?;
     apply_remote_login_env(host, &cwd, true, &mut launch);
     spawn_login_pty(host, window, cwd, launch, cols, rows, on_event)
+}
+
+fn apply_remote_shell_env(host: &Host, cwd: &std::path::Path, env: &mut std::collections::BTreeMap<String, String>) {
+    let cwd = if cwd.is_dir() { cwd.to_path_buf() } else { dirs::home_dir().unwrap_or_else(std::env::temp_dir) };
+    prepare_login_launch_env(host.environment.is_remote(), false, env, |key| {
+        ide_core::process::host_var_os_in(&cwd, key).is_some_and(|v| !v.is_empty())
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_agent_shell_program(
+    host: &Host,
+    window: &str,
+    owner_key: String,
+    cwd: std::path::PathBuf,
+    launch: ide_agent::ShellLaunch,
+    cols: u16,
+    rows: u16,
+    on_event: Channel<AgentTerminalEvent>,
+) -> IdeResult<AgentTerminalInfo> {
+    let program = launch.program.to_string_lossy().into_owned();
+    let label = launch.label;
+    let options = ide_terminal::TerminalOptions {
+        cwd: cwd.clone().into(),
+        shell: Some(program.clone()),
+        args: launch.args,
+        env: launch.env,
+        cols,
+        rows,
+        shell_integration: false,
+    };
+    let exit_channel = on_event.clone();
+    let info = host.terminals.spawn_program(
+        options,
+        owner_key,
+        host.window_sink(window),
+        Box::new(move |data| {
+            let _ = on_event.send(AgentTerminalEvent::Output { data });
+        }),
+        Some(std::sync::Arc::new(move |code| {
+            let _ = exit_channel.send(AgentTerminalEvent::Exited { code });
+        })),
+    )?;
+    Ok(AgentTerminalInfo { id: info.id, program, cwd: cwd.into(), label })
+}
+
+/// Starts an interactive AI agent CLI, custom command, or system shell in an IDE-managed PTY
+/// for the Agents tool window's Shell mode, streaming output and exit code on `on_event`.
+///
+/// Resolution order:
+/// 1. Non-empty `command` overrides the executable (split on whitespace/quotes unless it matches an executable path), with `args` appended.
+/// 2. `provider_id == Some("system")` (or configured `agents.shellAgent == "system"` when neither `command` nor `provider_id` is given) spawns the user's login shell.
+/// 3. Explicit `provider_id`, or when both `command` and `provider_id` are omitted: `agents.shellCommand`, else `agents.shellAgent`, else the first installed agent.
+#[allow(clippy::too_many_arguments)]
+#[command(trust = outside_restricted)]
+pub async fn agent_terminal_spawn(
+    host: &Host,
+    window: &str,
+    provider_id: Option<String>,
+    command: Option<String>,
+    args: Vec<String>,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
+    on_event: Channel<AgentTerminalEvent>,
+) -> IdeResult<AgentTerminalInfo> {
+    host.require_trust_if_project(window)?;
+    crate::ops::term::apply_output_rate(host, window);
+
+    let project = host.project(window).ok();
+    let base_dir =
+        project.as_ref().map(|p| p.root.clone()).unwrap_or_else(|| dirs::home_dir().unwrap_or_else(std::env::temp_dir));
+    let resolved_cwd = match cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let p = std::path::PathBuf::from(raw);
+            let candidate = if p.is_absolute() { p } else { base_dir.join(p) };
+            if !candidate.is_dir() {
+                return Err(IdeError::invalid(format!("working directory does not exist: {}", candidate.display())));
+            }
+            candidate
+        }
+        None => {
+            if base_dir.is_dir() {
+                base_dir
+            } else {
+                dirs::home_dir().unwrap_or_else(std::env::temp_dir)
+            }
+        }
+    };
+
+    let cols = if cols == 0 { 80 } else { cols };
+    let rows = if rows == 0 { 24 } else { rows };
+    let owner_key = format!("agent-shell:{}", host.owner_window(window));
+    let settings = match &project {
+        Some(proj) => proj.settings.effective(),
+        None => host.global_settings.effective(),
+    };
+
+    let mut effective_command = command.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let mut effective_provider = provider_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    if effective_command.is_none() && effective_provider.is_none() {
+        let configured_cmd = settings.agents.shell_command.trim();
+        if !configured_cmd.is_empty() {
+            effective_command = Some(configured_cmd.to_owned());
+        } else {
+            let configured_agent = settings.agents.shell_agent.trim();
+            if !configured_agent.is_empty() {
+                effective_provider = Some(configured_agent.to_owned());
+            }
+        }
+    }
+
+    if let Some(cmd) = effective_command {
+        let cwd_for_lookup = resolved_cwd.clone();
+        let mut launch = host.blocking(move || ide_agent::custom_shell_launch(&cmd, &args, &cwd_for_lookup)).await?;
+        apply_remote_shell_env(host, &resolved_cwd, &mut launch.env);
+        return spawn_agent_shell_program(host, window, owner_key, resolved_cwd, launch, cols, rows, on_event);
+    }
+
+    if effective_provider.as_deref() == Some("system") {
+        let shell_opt = (!settings.terminal.shell_path.trim().is_empty()).then(|| settings.terminal.shell_path.clone());
+        let (resolved_shell, resolved_args) = ide_terminal::resolve_shell(shell_opt.as_deref(), &args);
+        let options = ide_terminal::TerminalOptions {
+            cwd: resolved_cwd.clone().into(),
+            shell: Some(resolved_shell.clone()),
+            args: resolved_args,
+            env: settings.terminal.env.clone(),
+            cols,
+            rows,
+            shell_integration: false,
+        };
+        let exit_channel = on_event.clone();
+        let info = host.terminals.spawn(
+            options,
+            owner_key,
+            host.window_sink(window),
+            Box::new(move |data| {
+                let _ = on_event.send(AgentTerminalEvent::Output { data });
+            }),
+            Some(std::sync::Arc::new(move |code| {
+                let _ = exit_channel.send(AgentTerminalEvent::Exited { code });
+            })),
+        )?;
+        return Ok(AgentTerminalInfo {
+            id: info.id,
+            program: resolved_shell,
+            cwd: resolved_cwd.into(),
+            label: info.title,
+        });
+    }
+
+    let cwd_for_lookup = resolved_cwd.clone();
+    let mut launch = match project {
+        Some(proj) => {
+            let agents = proj.agents.clone();
+            host.blocking(move || agents.shell_launch(effective_provider.as_deref(), &cwd_for_lookup)).await?
+        }
+        None => {
+            let custom_dir = host.config_dir.join("agents");
+            let secrets = host.agent_secrets.clone();
+            host.blocking(move || {
+                ide_agent::shell_launch_without_project(
+                    Some(&custom_dir),
+                    Some(secrets.as_ref()),
+                    &cwd_for_lookup,
+                    effective_provider.as_deref(),
+                )
+            })
+            .await?
+        }
+    };
+    launch.args.extend(args);
+    apply_remote_shell_env(host, &resolved_cwd, &mut launch.env);
+    spawn_agent_shell_program(host, window, owner_key, resolved_cwd, launch, cols, rows, on_event)
 }
 
 /// Saves a new custom ACP agent, or an instance of a built-in agent, through its agent
@@ -2963,6 +3137,63 @@ mod tests {
         assert_eq!(launch.program, bin);
         assert_eq!(launch.env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/home/me/.claude-work"));
     }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn agent_terminal_spawn_is_isolated_from_term_list_and_cleaned_up_on_project_close() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("host");
+        let root = tmp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let host = std::sync::Arc::new(crate::Host::new(crate::HostConfig::for_test(&base)));
+        host.open_project("main", &root).unwrap();
+
+        // Untrusted project is refused.
+        let err = agent_terminal_spawn(
+            &host,
+            "main",
+            None,
+            Some("/bin/sh".into()),
+            vec!["-c".into(), "echo hi".into()],
+            None,
+            80,
+            24,
+            Channel::new(|_| {}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Unavailable);
+
+        host.set_project_trust(&root, true, false).await.unwrap();
+
+        let events = std::sync::Arc::new(Mutex::new(Vec::<AgentTerminalEvent>::new()));
+        let seen = events.clone();
+        let info = agent_terminal_spawn(
+            &host,
+            "main",
+            None,
+            Some("/bin/sh".into()),
+            vec!["-c".into(), "echo agent-shell-ready; sleep 30".into()],
+            None,
+            80,
+            24,
+            Channel::new(move |ev| {
+                seen.lock().unwrap().push(ev);
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(info.program, "/bin/sh");
+        assert_eq!(info.label, "sh");
+        assert!(host.terminals.contains(info.id));
+        // Terminal tool window's term_list must not see agent-shell PTYs.
+        assert!(crate::ops::term::term_list(&host, "main").await.is_empty());
+
+        // Closing the project detaches and terminates the agent-shell PTY.
+        host.close_project("main");
+        assert!(!host.terminals.contains(info.id));
+    }
 }
 
 /// The project's swarms, newest first.
@@ -3140,6 +3371,7 @@ ide_command::domain!(
     agent_swarm_remove_member,
     agent_swarm_resume,
     agent_swarm_stop,
+    agent_terminal_spawn,
     agent_unarchive,
     agent_unqueue,
     agent_unsubscribe,

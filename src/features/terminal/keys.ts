@@ -179,17 +179,22 @@ export function installTerminalKeys(target: Window = window): () => void {
       e.stopImmediatePropagation();
       return;
     }
-    // Terminal editor tabs (#2202) are sessions of their own: the same strokes reach their shell.
+    // Terminal editor tabs (#2202) and interactive embedded terminals (AI Agent Shell mode)
+    // route the same terminal strokes without setting `terminalFocus`.
     const session =
       rt.sessionFromElement(e.target as Element | null) ?? rt.cliSessionFromElement(e.target as Element | null);
-    if (!session) return;
-    const inEditorTab = rt.isCliSession(session);
+    const embedded = session
+      ? undefined
+      : rt.embeddedFromElement?.((e.composedPath?.()[0] ?? e.target) as Element | null);
+    const owner = session ?? embedded;
+    if (!owner) return;
+    const isToolWindowSession = !!session && !rt.isCliSession(session);
     // Run Highlighted Command takes its key (⌘↩) only with a recognised command typed; otherwise
     // the key reaches the shell or program as before. Set here, just before the keymap looks.
     const stroke = strokeOf(e);
-    if (stroke && effectiveBindings().some(([b, id]) => id === RUN_COMMAND && b === stroke))
+    if (session && stroke && effectiveBindings().some(([b, id]) => id === RUN_COMMAND && b === stroke))
       setContext("terminalCommandRecognised", session.hasRecognisedCommand);
-    const action = terminalKeyAction(e, session.hasSelection);
+    const action = terminalKeyAction(e, owner.hasSelection);
     // "Override IDE shortcuts" off: Ctrl+key and Escape reach the IDE keymap first;
     // keys it doesn't bind still get to xterm through its own key handling.
     const t = workflowSettings().terminal;
@@ -200,16 +205,16 @@ export function installTerminalKeys(target: Window = window): () => void {
     // whatever else shares the key (a user's Reopen Closed Tab) instead (#8651).
     const toIde = action.kind === "pass" || (action.kind === "send" && (e.ctrlKey || e.key === "Escape"));
     if (t.overrideIdeShortcuts && toIde) {
-      if (stroke && isAllowedIdeShortcut(stroke, effectiveBindings(), inEditorTab)) {
+      if (stroke && isAllowedIdeShortcut(stroke, effectiveBindings(), !isToolWindowSession)) {
         // Only the allowed action runs: another one sharing the key (a user's binding of
         // Reopen Closed Tab on New Tab's Ctrl+Shift+T) stays out of the terminal, as in IDEA.
-        limitKeyActions(e, (id) => isAllowedIdeAction(id, stroke, inEditorTab));
+        limitKeyActions(e, (id) => isAllowedIdeAction(id, stroke, !isToolWindowSession));
         return;
       }
     }
     // "Move focus to the Editor with Escape": the IDE keymap's Escape (Focus Editor) runs instead.
     if (action.kind === "send" && e.key === "Escape" && t.escapeToEditor) return;
-    // An editor tab's session: its Close and Find go back to the IDE keymap.
+    // An editor tab's session or interactive embedded terminal: Close and Find go back to the IDE keymap.
     switch (action.kind) {
       case "pass":
         return;
@@ -218,23 +223,23 @@ export function installTerminalKeys(target: Window = window): () => void {
         e.stopImmediatePropagation();
         return;
       case "send":
-        session.send(action.data);
+        owner.send(action.data);
         break;
       case "copy":
-        session.copySelection();
+        owner.copySelection();
         break;
       case "clearSelection":
-        session.clearSelection();
+        owner.clearSelection();
         break;
       case "clear":
-        session.clear();
+        owner.clear();
         break;
       case "close":
-        if (inEditorTab) return;
+        if (!isToolWindowSession) return;
         void executeAction("terminal.closeSession");
         break;
       case "find":
-        if (inEditorTab) return;
+        if (!isToolWindowSession) return;
         void executeAction("terminal.find");
         break;
     }

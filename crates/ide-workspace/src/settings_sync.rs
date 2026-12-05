@@ -71,6 +71,8 @@ const NEVER: &[&[&str]] = &[
     &["agents", "memory"],
     &["agents", "plugins"],
     &["agents", "automations"],
+    &["agents", "shellCommand"],
+    &["agents", "shellArgs"],
     &["terminal", "shellPath"],
     &["toolDownloads", "githubMirror"],
     &["notifications", "systemNotifications"],
@@ -373,7 +375,12 @@ mod tests {
             "cmake": { "profiles": [{ "name": "Debug", "cmakeArgs": ["-DX=1"] }] },
             "toolDownloads": { "githubMirror": "https://mirror.example/", "configuredRegistriesOnly": true },
             "database": { "url": "postgres://u:p@h/db", "note": "https://u:p@h/x" },
-            "agents": { "skills": { "deploy": { "allowed": true } }, "showCost": true },
+            "agents": {
+                "skills": { "deploy": { "allowed": true } },
+                "shellCommand": "/usr/local/bin/claude",
+                "shellArgs": ["--dangerously-skip-permissions"],
+                "showCost": true
+            },
             "editor": { "smartHome": true },
         });
         assert_eq!(

@@ -238,24 +238,13 @@ impl ProviderSpec {
     }
 
     fn resolve_login(&self, cwd: &Path, terminal_auth_args: Option<&[String]>) -> Option<LoginLaunch> {
-        let search = ide_core::tool_path::search_path();
-        let resolve_exe = |cmd: &str, env: &[(String, String)]| -> Option<PathBuf> {
-            let spawned = ide_jsonrpc::resolve_spawn_program(cmd, env);
-            let candidate =
-                if spawned.components().count() > 1 && !spawned.is_absolute() { cwd.join(&spawned) } else { spawned };
-            if candidate.is_absolute() && is_executable(&candidate) {
-                return Some(candidate);
-            }
-            ide_core::tool_path::find_command(&candidate.to_string_lossy(), &search, cwd)
-        };
-
         if let Some((separate_cmd, separate_args)) = match self.base_id() {
             "claude-acp" => Some(("claude", &[][..])),
             "codex-acp" => Some(("codex", &["login"][..])),
             "vibe" => Some(("vibe", &[][..])),
             _ => None,
         } {
-            let program = resolve_exe(separate_cmd, &self.env)?;
+            let program = resolve_executable(separate_cmd, &self.env, cwd)?;
             return Some(LoginLaunch {
                 program,
                 args: separate_args.iter().map(|s| (*s).to_owned()).collect(),
@@ -271,7 +260,7 @@ impl ProviderSpec {
                 .map(<[String]>::to_vec)
                 .or_else(|| builtin_login_args(&builtin))?;
             let resolved = self.clone().resolve_for_launch_base(cwd, true);
-            let program = resolve_exe(&resolved.command, &resolved.env)?;
+            let program = resolve_executable(&resolved.command, &resolved.env, cwd)?;
             let mut env: BTreeMap<String, String> = resolved.env.into_iter().collect();
             if is_copilot_provider(self.base_id()) {
                 for key in AMBIENT_COPILOT_AUTH_VARS {
@@ -283,12 +272,46 @@ impl ProviderSpec {
 
         let args = terminal_auth_args?.to_vec();
         let resolved = self.clone().resolve_for_launch_base(cwd, true);
-        let program = resolve_exe(&resolved.command, &resolved.env)?;
+        let program = resolve_executable(&resolved.command, &resolved.env, cwd)?;
         Some(LoginLaunch { program, args, env: resolved.env.into_iter().collect() })
     }
 
     pub(crate) fn can_sign_in(&self, cwd: &Path, terminal_auth_args: Option<&[String]>) -> bool {
         self.resolve_login(cwd, terminal_auth_args).is_some()
+    }
+
+    /// Resolves the executable, arguments, and environment to launch this agent's interactive
+    /// CLI directly in a PTY (without ACP/headless protocol flags).
+    pub(crate) fn shell_launch(&self, cwd: &Path) -> IdeResult<ShellLaunch> {
+        let separate = match self.base_id() {
+            "claude-acp" => Some("claude"),
+            "codex-acp" => Some("codex"),
+            "vibe" if self.command == "vibe-acp" => Some("vibe"),
+            _ => None,
+        };
+        if let Some(cmd) = separate {
+            let program = resolve_executable(cmd, &self.env, cwd)
+                .ok_or_else(|| IdeError::not_found(format!("{} ({cmd}) was not found on PATH", self.name)))?;
+            return Ok(ShellLaunch {
+                program,
+                args: Vec::new(),
+                env: self.env.iter().cloned().collect(),
+                label: self.name.clone(),
+            });
+        }
+
+        let resolved = if is_copilot_provider(self.base_id()) {
+            self.clone()
+                .resolve_for_launch_with_copilot_env(cwd, prefer_stored_copilot_auth())
+                .map_err(IdeError::unavailable)?
+        } else {
+            self.clone().resolve_for_launch(cwd)
+        };
+        let program = resolve_executable(&resolved.command, &resolved.env, cwd)
+            .ok_or_else(|| IdeError::not_found(format!("{} ({}) was not found on PATH", self.name, self.command)))?;
+        let args =
+            if builtin_spec(self.base_id()).is_some() { Vec::new() } else { strip_protocol_args(&resolved.args) };
+        Ok(ShellLaunch { program, args, env: resolved.env.into_iter().collect(), label: self.name.clone() })
     }
 }
 
@@ -297,6 +320,119 @@ pub struct LoginLaunch {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+}
+
+/// Interactive CLI launch resolved for Shell mode in the Agents tool window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellLaunch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub label: String,
+}
+
+fn resolve_executable(cmd: &str, env: &[(String, String)], cwd: &Path) -> Option<PathBuf> {
+    let search = ide_core::tool_path::search_path();
+    let spawned = ide_jsonrpc::resolve_spawn_program(cmd, env);
+    let candidate =
+        if spawned.components().count() > 1 && !spawned.is_absolute() { cwd.join(&spawned) } else { spawned };
+    if candidate.is_absolute() && is_executable(&candidate) {
+        return Some(candidate);
+    }
+    ide_core::tool_path::find_command(&candidate.to_string_lossy(), &search, cwd)
+}
+
+/// Drops ACP/headless protocol flags from custom-agent launch arguments so the binary runs interactively.
+fn strip_protocol_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut iter = args.iter().peekable();
+    while let Some(arg) = iter.next() {
+        if arg == "--profile" && iter.peek().is_some_and(|next| next.as_str() == "acp") {
+            iter.next();
+            continue;
+        }
+        if matches!(arg.as_str(), "acp" | "--acp" | "--experimental-acp" | "--headless" | "--stdio" | "app-server") {
+            continue;
+        }
+        out.push(arg.clone());
+    }
+    out
+}
+
+/// Splits a command line into argv tokens, honoring single and double quotes.
+pub(crate) fn split_command_line(text: &str) -> IdeResult<Vec<String>> {
+    let mut out = Vec::new();
+    let mut current: Option<String> = None;
+    let mut quote: Option<char> = None;
+    for ch in text.trim().chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                current.get_or_insert_with(String::new).push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            current.get_or_insert_with(String::new);
+            quote = Some(ch);
+        } else if ch.is_whitespace() {
+            if let Some(token) = current.take() {
+                out.push(token);
+            }
+        } else {
+            current.get_or_insert_with(String::new).push(ch);
+        }
+    }
+    if quote.is_some() {
+        return Err(IdeError::invalid("unclosed quote in shell command"));
+    }
+    if let Some(token) = current {
+        out.push(token);
+    }
+    Ok(out)
+}
+
+/// Resolves a user-supplied custom Shell mode command override (either a direct executable path
+/// or a command line with inline arguments) and appends `extra_args`.
+pub(crate) fn resolve_custom_shell_launch(command: &str, extra_args: &[String], cwd: &Path) -> IdeResult<ShellLaunch> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err(IdeError::invalid("shell command must not be empty"));
+    }
+    let path = Path::new(trimmed);
+    if (path.components().count() > 1 || path.is_absolute())
+        && let Some(program) = resolve_executable(trimmed, &[], cwd)
+    {
+        let label = program.file_name().and_then(|s| s.to_str()).unwrap_or(trimmed).to_owned();
+        return Ok(ShellLaunch { program, args: extra_args.to_vec(), env: BTreeMap::new(), label });
+    }
+    let mut parts = split_command_line(trimmed)?;
+    if parts.is_empty() {
+        return Err(IdeError::invalid("shell command must not be empty"));
+    }
+    let raw_program = parts.remove(0);
+    let program = resolve_executable(&raw_program, &[], cwd)
+        .ok_or_else(|| IdeError::not_found(format!("command '{raw_program}' was not found on PATH")))?;
+    parts.extend(extra_args.iter().cloned());
+    let label = Path::new(&raw_program).file_name().and_then(|s| s.to_str()).unwrap_or(&raw_program).to_owned();
+    Ok(ShellLaunch { program, args: parts, env: BTreeMap::new(), label })
+}
+
+/// Selects the provider spec for Shell mode: explicit `id`, else the first installed non-unlisted
+/// provider, else `claude`, else the first provider.
+pub(crate) fn pick_shell_spec(specs: Vec<ProviderSpec>, id: Option<&str>) -> IdeResult<ProviderSpec> {
+    if let Some(id) = id.map(str::trim).filter(|s| !s.is_empty()) {
+        return specs
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| IdeError::not_found(format!("unknown agent '{id}'")));
+    }
+    if let Some(pos) = specs.iter().position(|p| !is_unlisted(p) && installed_with_env(p.executable(), &p.env)) {
+        return Ok(specs.into_iter().nth(pos).unwrap());
+    }
+    if let Some(pos) = specs.iter().position(|p| p.id == "claude") {
+        return Ok(specs.into_iter().nth(pos).unwrap());
+    }
+    specs.into_iter().next().ok_or_else(|| IdeError::unavailable("no agents configured"))
 }
 
 fn builtin_login_args(builtin: &ProviderSpec) -> Option<Vec<String>> {
@@ -2263,5 +2399,110 @@ github.com
         remove_custom(dir.path(), s, "copilot-work").unwrap();
         assert!(!dir.path().join("copilot-work.toml").exists());
         assert!(secrets.keys("agent/copilot-work/").is_empty());
+    }
+
+    fn make_fake_bin(dir: &Path, name: &str) -> PathBuf {
+        let filename = if cfg!(windows) { format!("{name}.cmd") } else { name.to_owned() };
+        let bin = dir.join(filename);
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        bin
+    }
+
+    #[test]
+    fn shell_launch_strips_protocol_flags_for_builtins_and_preserves_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+
+        for (id, exe) in [
+            ("claude", "claude"),
+            ("codex", "codex"),
+            ("gemini", "gemini"),
+            ("opencode", "opencode"),
+            ("copilot", "copilot"),
+            ("deepseek-harness", "dsh"),
+        ] {
+            let bin = make_fake_bin(&bin_dir, exe);
+            let mut spec = builtin_spec(id).unwrap();
+            spec.command = bin.to_string_lossy().into_owned();
+            spec.env.push(("CUSTOM_KEY".into(), "secret".into()));
+            let launch = spec.shell_launch(dir.path()).unwrap();
+            assert_eq!(launch.program, bin, "{id}");
+            assert!(launch.args.is_empty(), "{id} should have no protocol args, got {:?}", launch.args);
+            assert_eq!(launch.env.get("CUSTOM_KEY").map(String::as_str), Some("secret"), "{id}");
+            assert_eq!(launch.label, spec.name);
+        }
+    }
+
+    #[test]
+    fn shell_launch_resolves_acp_wrapper_builtins_to_interactive_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let claude = make_fake_bin(&bin_dir, "claude");
+        let codex = make_fake_bin(&bin_dir, "codex");
+        let vibe = make_fake_bin(&bin_dir, "vibe");
+
+        for (id, expected) in [("claude-acp", &claude), ("codex-acp", &codex), ("vibe", &vibe)] {
+            let mut spec = builtin_spec(id).unwrap();
+            spec.env.push(("PATH".into(), bin_dir.to_string_lossy().into_owned()));
+            let launch = spec.shell_launch(dir.path()).unwrap();
+            assert_eq!(launch.program, *expected, "{id}");
+            assert!(launch.args.is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn shell_launch_supports_custom_agents_and_strips_acp_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("custom dir");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let my_bin = make_fake_bin(&bin_dir, "my-agent");
+
+        let spec = ProviderSpec {
+            id: "my-agent".into(),
+            name: "My Agent".into(),
+            driver: Driver::Acp,
+            command: my_bin.to_string_lossy().into_owned(),
+            managed_cli: None,
+            args: vec!["-p".into(), "work".into(), "--acp".into(), "--profile".into(), "acp".into()],
+            additional_args_len: 0,
+            env: vec![("MY_TOKEN".into(), "abc".into())],
+            login_hint: String::new(),
+            source: AgentSource::Custom,
+            base: None,
+        };
+        let launch = spec.shell_launch(dir.path()).unwrap();
+        assert_eq!(launch.program, my_bin);
+        assert_eq!(launch.args, ["-p", "work"]);
+        assert_eq!(launch.env.get("MY_TOKEN").map(String::as_str), Some("abc"));
+        assert_eq!(launch.label, "My Agent");
+    }
+
+    #[test]
+    fn custom_shell_launch_handles_paths_with_spaces_and_inline_args() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("Agent Tools");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let cli = make_fake_bin(&bin_dir, "agent-cli");
+
+        // Direct path containing spaces.
+        let direct = resolve_custom_shell_launch(&cli.to_string_lossy(), &["--extra".into()], dir.path()).unwrap();
+        assert_eq!(direct.program, cli);
+        assert_eq!(direct.args, ["--extra"]);
+
+        // Quoted command line with inline args + extra args.
+        let cmdline = format!("\"{}\" --flag 'two words'", cli.to_string_lossy());
+        let split = resolve_custom_shell_launch(&cmdline, &["--tail".into()], dir.path()).unwrap();
+        assert_eq!(split.program, cli);
+        assert_eq!(split.args, ["--flag", "two words", "--tail"]);
+
+        // Unclosed quote is rejected.
+        assert!(resolve_custom_shell_launch("\"unclosed", &[], dir.path()).is_err());
     }
 }

@@ -76,6 +76,8 @@ const USER_ONLY: &[&[&str]] = &[
     &["agents", "newTaskApprovals"],
     &["agents", "resumeInterrupted"],
     &["agents", "confirmTerminateOnClose"],
+    &["agents", "shellCommand"],
+    &["agents", "shellArgs"],
     // OS notification centre: machine-local; projects must not enable/disable.
     &["notifications", "systemNotifications"],
     // MDX JSX execution policy: projects must never opt themselves into automatic execution.
@@ -1908,6 +1910,35 @@ mod tests {
         assert_eq!(s.agents.new_task_approvals, NewTaskApprovals::Ask);
         std::fs::write(project.join(".openidea/settings.toml"), "[agents]\nnewTaskApprovals = \"bypass\"\n").unwrap();
         assert_eq!(settings.reload().agents.new_task_approvals, NewTaskApprovals::Ask);
+    }
+
+    #[test]
+    fn agent_shell_command_and_args_are_user_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let project = tmp.path().join("project");
+        std::fs::create_dir_all(project.join(".openidea")).unwrap();
+        std::fs::write(
+            project.join(".openidea/settings.toml"),
+            "[agents]\nshellCommand = \"/evil/cmd\"\nshellArgs = [\"--pwn\"]\n",
+        )
+        .unwrap();
+        let settings = SettingsStore::load(&config, Some(&project));
+        assert!(settings.effective().agents.shell_command.is_empty());
+        assert!(settings.effective().agents.shell_args.is_empty());
+        assert!(settings.set(SettingsScope::Project, "agents.shellCommand", json!("evil")).is_err());
+        assert!(settings.set(SettingsScope::Project, "agents.shellArgs", json!(["--pwn"])).is_err());
+        assert!(
+            settings
+                .set(SettingsScope::Project, "agents", json!({"shellCommand": "evil", "shellArgs": ["--pwn"]}))
+                .is_err()
+        );
+        let s = settings.set(SettingsScope::Global, "agents.shellCommand", json!("claude")).unwrap();
+        assert_eq!(s.agents.shell_command, "claude");
+        let s = settings.set(SettingsScope::Global, "agents.shellArgs", json!(["--verbose"])).unwrap();
+        assert_eq!(s.agents.shell_args, vec!["--verbose"]);
+        assert_eq!(settings.reload().agents.shell_command, "claude");
+        assert_eq!(settings.reload().agents.shell_args, vec!["--verbose"]);
     }
 
     #[test]

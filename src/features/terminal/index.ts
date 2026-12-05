@@ -429,6 +429,7 @@ export function activate(): () => void {
       () => {
         terminalRuntime()?.applySettingsToAll();
         terminalRuntime()?.applySettingsToClis();
+        terminalRuntime()?.applySettingsToEmbedded?.();
       },
     ),
     // Font "same as editor" follows Editor › Font.
@@ -436,6 +437,7 @@ export function activate(): () => void {
       if (s.settings?.editor !== prev.settings?.editor) {
         terminalRuntime()?.applySettingsToAll();
         terminalRuntime()?.applySettingsToClis();
+        terminalRuntime()?.applySettingsToEmbedded?.();
       }
     }),
     // Prompt-theme icons (oh-my-posh, starship) come from the user's installed Nerd Font.
@@ -445,6 +447,7 @@ export function activate(): () => void {
       if (s.fonts === prev.fonts) return;
       terminalRuntime()?.applySettingsToAll();
       terminalRuntime()?.applySettingsToClis();
+      terminalRuntime()?.applySettingsToEmbedded?.();
     }),
     // A theme plugin's editor scheme leaves or arrives with its plugin, without a settings change.
     useContributedSchemes.subscribe(() => {

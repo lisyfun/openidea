@@ -31,6 +31,7 @@ import {
   GROUP_DRAG,
   REGISTRY_PAGE,
   SESSION_KIND,
+  SHELL_PAGE,
   TASK_DRAG,
   age,
   branchLabel,
@@ -81,6 +82,8 @@ import { setFocusedTaskList } from "./taskListFocus";
 import { matchTask } from "./taskSearch";
 import { SessionEditor } from "./SessionEditor";
 import { HomeEditor } from "./HomeEditor";
+import { AgentShellView } from "./AgentShellView";
+import { useAgentSettings } from "./agentSettings";
 import {
   automatedTaskVisible,
   formatShortTimestamp,
@@ -104,6 +107,7 @@ const NO_PROJECTS: readonly string[] = [];
 export function AgentsHeaderActions() {
   const several = useWorkspaceProjects().length > 1;
   const byProject = useTaskListOptions((s) => s.groupByProject);
+  const shellMode = useAgentSettings().viewMode === "shell";
   return (
     <>
       {several && (
@@ -114,8 +118,18 @@ export function AgentsHeaderActions() {
           onClick={() => setTaskListOptions({ groupByProject: !byProject })}
         />
       )}
-      <IconButton icon="plus" action="agents.newTask" />
-      <IconButton icon="settings" title="Agent Settings" action="file.settings" actionArg={REGISTRY_PAGE} />
+      {shellMode ? (
+        <IconButton icon="toolwindow-agents" title="Chat Mode" action="agents.modeChat" />
+      ) : (
+        <IconButton icon="terminal" title="Shell Mode" action="agents.modeShell" />
+      )}
+      <IconButton icon="plus" action={shellMode ? "agents.newShellSession" : "agents.newTask"} />
+      <IconButton
+        icon="settings"
+        title={shellMode ? "Shell Mode Settings" : "Agent Settings"}
+        action="file.settings"
+        actionArg={shellMode ? SHELL_PAGE : REGISTRY_PAGE}
+      />
     </>
   );
 }
@@ -247,6 +261,7 @@ export function AgentsView() {
   const tasks = useMemo(() => swarmListTasks(taskRecords, swarms), [taskRecords, swarms]);
   const unread = useAgents((s) => s.unread);
   const providers = useAgents((s) => s.providers);
+  const shellMode = useAgentSettings().viewMode === "shell";
   const docked = useAgents((s) => s.docked);
   const homeOpen = useAgents((s) => s.homeOpen);
   const automatedRunFilter = useAutomations((s) => s.automatedRunFilter);
@@ -508,10 +523,11 @@ export function AgentsView() {
     }
   };
   useEffect(() => resetMouseSelecting, []);
-  // Dropping a session editor tab anywhere on the tool window docks it.
+  // Dropping a session editor tab anywhere on the tool window docks it (Chat Mode only).
   const viewRef = useRef<HTMLDivElement>(null);
   const [tabOver, setTabOver] = useState(false);
   useEffect(() => {
+    if (shellMode) return;
     const el = viewRef.current;
     if (!el) return;
     return registerDropTarget(el, {
@@ -524,7 +540,7 @@ export function AgentsView() {
         if (task) void executeAction("agents.dockTask", task);
       },
     });
-  }, [loaded, error]);
+  }, [loaded, error, shellMode]);
   if (!loaded)
     return (
       <div className={styles.loading}>
@@ -915,111 +931,117 @@ export function AgentsView() {
   return (
     <div ref={viewRef} className={clsx(styles.view, tabOver && styles.dropTarget)}>
       <div className={styles.content}>
-        {inline && (
-          <div className={styles.docked}>
-            <div className={styles.dockedBar}>
-              <IconButton
-                ref={historyRef}
-                icon="history"
-                title="Agent sessions"
-                aria-haspopup="dialog"
-                aria-expanded={historyOpen}
-                onClick={() => {
-                  setSelected(new Set(docked ? [docked] : []));
-                  setHistoryOpen((open) => !open);
-                }}
-              />
-              <span
-                className={styles.dockedTitle}
-                title={dockedTitle ?? undefined}
-                onPointerDown={(e) => docked && dragTask(e, docked)}
-              >
-                {homeOpen ? <T>New Agent Task</T> : dockedTitle}
-              </span>
-            </div>
-            <div className={styles.dockedSession}>
-              {homeOpen ? (
-                <HomeEditor docked />
-              ) : (
-                docked && (
-                  <SessionEditor
-                    docked
-                    input={{
-                      kind: SESSION_KIND,
-                      key: sessionKey(docked),
-                      data: { task: docked, title: tasks.get(docked)?.title },
+        {shellMode ? (
+          <AgentShellView />
+        ) : (
+          <>
+            {inline && (
+              <div className={styles.docked}>
+                <div className={styles.dockedBar}>
+                  <IconButton
+                    ref={historyRef}
+                    icon="history"
+                    title="Agent sessions"
+                    aria-haspopup="dialog"
+                    aria-expanded={historyOpen}
+                    onClick={() => {
+                      setSelected(new Set(docked ? [docked] : []));
+                      setHistoryOpen((open) => !open);
                     }}
                   />
-                )
-              )}
-            </div>
-          </div>
-        )}
-        {!inline && taskList}
-        {inline && (
-          <Popup
-            open={historyOpen}
-            anchor={historyRef}
-            onClose={() => setHistoryOpen(false)}
-            aria-label={tx("Agent sessions")}
-            className={styles.history}
-          >
-            <div className={styles.historyTitle}>
-              <T>Agent sessions</T>
-            </div>
-            {taskList}
-            {(external.length > 0 || externalError) && (
-              <>
-                <div className={styles.historyTitle}>
-                  <T>Sessions from other apps</T>
+                  <span
+                    className={styles.dockedTitle}
+                    title={dockedTitle ?? undefined}
+                    onPointerDown={(e) => docked && dragTask(e, docked)}
+                  >
+                    {homeOpen ? <T>New Agent Task</T> : dockedTitle}
+                  </span>
                 </div>
-                {externalError ? (
-                  <div className={styles.empty}>{externalError}</div>
-                ) : (
-                  <div className={styles.external}>
-                    {external.slice(0, 50).map((s) => {
-                      const key = externalKey(s.provider, s.sessionId);
-                      return (
-                        <div key={key} className={styles.row} title={s.cwd ?? s.sessionId}>
-                          <Icon name={providerIcon(s.provider)} size={16} label={providerName(s.provider)} />
-                          <span className={styles.title}>{s.title}</span>
-                          {s.inUse && (
-                            <span className={styles.inUse} title={tx("Open in another app")}>
-                              <T>In use</T>
-                            </span>
-                          )}
-                          <span className={styles.age}>{s.updatedMs != null ? age(s.updatedMs) : null}</span>
-                          <button
-                            type="button"
-                            className={styles.link}
-                            disabled={importing.has(key)}
-                            onClick={() => void importExternalSession(s.provider, s.sessionId).catch(() => {})}
-                          >
-                            <T>Import</T>
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.link}
-                            disabled={importing.has(key)}
-                            title={tx("Fork into a new task")}
-                            onClick={() =>
-                              void forkExternalSession(
-                                s.provider,
-                                s.sessionId,
-                                s.cwd ?? useProject.getState().project?.root ?? "",
-                              ).catch(() => {})
-                            }
-                          >
-                            <T>Fork</T>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
+                <div className={styles.dockedSession}>
+                  {homeOpen ? (
+                    <HomeEditor docked />
+                  ) : (
+                    docked && (
+                      <SessionEditor
+                        docked
+                        input={{
+                          kind: SESSION_KIND,
+                          key: sessionKey(docked),
+                          data: { task: docked, title: tasks.get(docked)?.title },
+                        }}
+                      />
+                    )
+                  )}
+                </div>
+              </div>
             )}
-          </Popup>
+            {!inline && taskList}
+            {inline && (
+              <Popup
+                open={historyOpen}
+                anchor={historyRef}
+                onClose={() => setHistoryOpen(false)}
+                aria-label={tx("Agent sessions")}
+                className={styles.history}
+              >
+                <div className={styles.historyTitle}>
+                  <T>Agent sessions</T>
+                </div>
+                {taskList}
+                {(external.length > 0 || externalError) && (
+                  <>
+                    <div className={styles.historyTitle}>
+                      <T>Sessions from other apps</T>
+                    </div>
+                    {externalError ? (
+                      <div className={styles.empty}>{externalError}</div>
+                    ) : (
+                      <div className={styles.external}>
+                        {external.slice(0, 50).map((s) => {
+                          const key = externalKey(s.provider, s.sessionId);
+                          return (
+                            <div key={key} className={styles.row} title={s.cwd ?? s.sessionId}>
+                              <Icon name={providerIcon(s.provider)} size={16} label={providerName(s.provider)} />
+                              <span className={styles.title}>{s.title}</span>
+                              {s.inUse && (
+                                <span className={styles.inUse} title={tx("Open in another app")}>
+                                  <T>In use</T>
+                                </span>
+                              )}
+                              <span className={styles.age}>{s.updatedMs != null ? age(s.updatedMs) : null}</span>
+                              <button
+                                type="button"
+                                className={styles.link}
+                                disabled={importing.has(key)}
+                                onClick={() => void importExternalSession(s.provider, s.sessionId).catch(() => {})}
+                              >
+                                <T>Import</T>
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.link}
+                                disabled={importing.has(key)}
+                                title={tx("Fork into a new task")}
+                                onClick={() =>
+                                  void forkExternalSession(
+                                    s.provider,
+                                    s.sessionId,
+                                    s.cwd ?? useProject.getState().project?.root ?? "",
+                                  ).catch(() => {})
+                                }
+                              >
+                                <T>Fork</T>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </Popup>
+            )}
+          </>
         )}
       </div>
     </div>

@@ -41,5 +41,5 @@ export {
 } from "./cliSessions";
 export { CliEditor } from "./CliEditor";
 export { TerminalTabs, TerminalView } from "./TerminalView";
-export { applyThemeToEmbedded, createEmbeddedTerminal } from "./embedded";
+export { applySettingsToEmbedded, applyThemeToEmbedded, createEmbeddedTerminal, embeddedFromElement } from "./embedded";
 export { closeTerminalFind, openTerminalFind, useTerminalFind } from "./FindBar";
