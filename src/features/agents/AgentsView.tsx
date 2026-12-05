@@ -108,6 +108,12 @@ export function AgentsHeaderActions() {
   const several = useWorkspaceProjects().length > 1;
   const byProject = useTaskListOptions((s) => s.groupByProject);
   const shellMode = useAgentSettings().viewMode === "shell";
+  // Mount each mode lazily on first visit, then keep it mounted and toggle `hidden` so
+  // switching Chat ↔ Shell does not tear down and rebuild the task tree or docked session.
+  const [visitedChat, setVisitedChat] = useState(!shellMode);
+  const [visitedShell, setVisitedShell] = useState(shellMode);
+  if (!shellMode && !visitedChat) setVisitedChat(true);
+  if (shellMode && !visitedShell) setVisitedShell(true);
   return (
     <>
       {several && (
@@ -262,6 +268,12 @@ export function AgentsView() {
   const unread = useAgents((s) => s.unread);
   const providers = useAgents((s) => s.providers);
   const shellMode = useAgentSettings().viewMode === "shell";
+  // Mount each mode lazily on first visit, then keep it mounted and toggle `hidden` so
+  // switching Chat ↔ Shell does not tear down and rebuild the task tree or docked session.
+  const [visitedChat, setVisitedChat] = useState(!shellMode);
+  const [visitedShell, setVisitedShell] = useState(shellMode);
+  if (!shellMode && !visitedChat) setVisitedChat(true);
+  if (shellMode && !visitedShell) setVisitedShell(true);
   const docked = useAgents((s) => s.docked);
   const homeOpen = useAgents((s) => s.homeOpen);
   const automatedRunFilter = useAutomations((s) => s.automatedRunFilter);
@@ -931,10 +943,13 @@ export function AgentsView() {
   return (
     <div ref={viewRef} className={clsx(styles.view, tabOver && styles.dropTarget)}>
       <div className={styles.content}>
-        {shellMode ? (
-          <AgentShellView />
-        ) : (
-          <>
+        {visitedShell && (
+          <div className={styles.modePane} hidden={!shellMode}>
+            <AgentShellView />
+          </div>
+        )}
+        {visitedChat && (
+          <div className={styles.modePane} hidden={shellMode}>
             {inline && (
               <div className={styles.docked}>
                 <div className={styles.dockedBar}>
@@ -978,7 +993,7 @@ export function AgentsView() {
             {!inline && taskList}
             {inline && (
               <Popup
-                open={historyOpen}
+                open={historyOpen && !shellMode}
                 anchor={historyRef}
                 onClose={() => setHistoryOpen(false)}
                 aria-label={tx("Agent sessions")}
@@ -1041,7 +1056,7 @@ export function AgentsView() {
                 )}
               </Popup>
             )}
-          </>
+          </div>
         )}
       </div>
     </div>

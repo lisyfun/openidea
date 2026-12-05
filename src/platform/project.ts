@@ -100,6 +100,22 @@ export async function loadSettings() {
   useProject.setState({ settings: await commands.settingsGet() });
 }
 
+const LOCAL_SETTINGS_WRITE_TTL_MS = 2000;
+const localSettingsWrites = new Map<string, number>();
+
+/** Marks a setting key written by this window whose UI already updated optimistically. */
+export function noteLocalSettingsWrite(key: string): void {
+  localSettingsWrites.set(key, Date.now() + LOCAL_SETTINGS_WRITE_TTL_MS);
+}
+
+/** True when `key` was just written by this window and its echo `settingsChanged` can be skipped. */
+export function consumeLocalSettingsWrite(key: string): boolean {
+  const expires = localSettingsWrites.get(key);
+  if (expires === undefined) return false;
+  localSettingsWrites.delete(key);
+  return expires >= Date.now();
+}
+
 /** Joins and normalises POSIX-style paths returned by the backend. */
 /** Path relative to `root`; a virtual document (library class) shows where it comes from. */
 export function relativePath(root: string, path: string): string {

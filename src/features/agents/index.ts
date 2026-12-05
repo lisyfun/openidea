@@ -86,13 +86,12 @@ import { replyActions } from "./replyActions";
 import { copyImageAction } from "./imageActions";
 import { activateTaskWindows, moveTaskToWindow, prepareTaskWindowInput, taskTabClosed } from "./taskWindows";
 import { auxiliaryWindow } from "@/platform/auxWindow";
-import { setAgentViewMode } from "./agentSettings";
+import { currentAgentViewMode, setAgentViewMode } from "./agentSettings";
 import {
   createShellSession,
   disposeAllShellSessions,
   shellInput,
   shellSessionId,
-  shellTabClosed,
   syncShellProject,
   useAgentShell,
 } from "./shellSessions";
@@ -318,13 +317,8 @@ export function activate(): () => void {
         const id = shellSessionId(input);
         return id !== null && useAgentShell.getState().sessions.some((s) => s.id === id);
       },
-      // A running CLI asks before the tab closes; the answer ends its PTY.
-      isBusy: (input) => {
-        const id = shellSessionId(input);
-        const status = useAgentShell.getState().sessions.find((s) => s.id === id)?.status;
-        return status === "running" || status === "starting";
-      },
-      onClose: (input) => shellTabClosed(input),
+      // Closing the tab only detaches the terminal: the PTY and its scrollback stay live until
+      // the session is deleted from the Shell Mode list.
     }),
     registerEditorKind({
       kind: HOME_KIND,
@@ -459,8 +453,8 @@ export function activate(): () => void {
         icon: "toolwindow-agents",
         when: "projectOpen",
         keywords: ["agent", "chat", "conversation", "mode", "view"],
-        run: async () => {
-          await setAgentViewMode("chat").catch((e: unknown) => console.warn("cannot switch agent view mode", e));
+        run: () => {
+          void setAgentViewMode("chat").catch((e: unknown) => console.warn("cannot switch agent view mode", e));
           toolWindowService().show(TOOL_WINDOW, true);
         },
       },
@@ -472,8 +466,8 @@ export function activate(): () => void {
         icon: "terminal",
         when: "projectOpen",
         keywords: ["agent", "shell", "terminal", "cli", "mode", "view"],
-        run: async () => {
-          await setAgentViewMode("shell").catch((e: unknown) => console.warn("cannot switch agent view mode", e));
+        run: () => {
+          void setAgentViewMode("shell").catch((e: unknown) => console.warn("cannot switch agent view mode", e));
           toolWindowService().show(TOOL_WINDOW, true);
         },
       },
@@ -485,10 +479,9 @@ export function activate(): () => void {
         icon: "layout",
         when: "projectOpen",
         keywords: ["agent", "chat", "shell", "terminal", "mode", "view", "toggle"],
-        run: async () => {
-          const current = useProject.getState().settings?.agents?.viewMode;
-          const next = current === "shell" ? "chat" : "shell";
-          await setAgentViewMode(next).catch((e: unknown) => console.warn("cannot switch agent view mode", e));
+        run: () => {
+          const next = currentAgentViewMode() === "shell" ? "chat" : "shell";
+          void setAgentViewMode(next).catch((e: unknown) => console.warn("cannot switch agent view mode", e));
           toolWindowService().show(TOOL_WINDOW, true);
         },
       },

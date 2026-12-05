@@ -9,6 +9,9 @@ import { ask, confirm, showError } from "@/workbench/messages";
 import { promptInput } from "@/workbench/inputDialogs";
 import { ContextMenuHost, dragSession, hideContextMenu } from "@/ui";
 import { AgentsHeaderActions, AgentsView } from "./AgentsView";
+import { currentAgentViewMode, setAgentViewMode } from "./agentSettings";
+import { commands } from "@/platform/ipc";
+import { consumeLocalSettingsWrite } from "@/platform/project";
 import { GROUP_DRAG, REGISTRY_PAGE, SESSION_KIND, SHELL_PAGE, TASK_DRAG } from "./model";
 import { usePlatform } from "@/platform/platformInfo";
 import { useProject } from "@/platform/project";
@@ -179,6 +182,68 @@ it("shows Shell Mode settings on the gear and keeps the task list out of Shell M
     expect(screen.queryByRole("tree", { name: "Agent tasks" })).toBeNull();
   } finally {
     unregister();
+  }
+});
+
+it("keeps Chat and Shell panes mounted across mode switches", async () => {
+  setup();
+  const chatTree = screen.getByRole("tree", { name: "Agent tasks" });
+
+  act(() => {
+    useProject.setState({ settings: { agents: { viewMode: "shell" } } as never });
+  });
+  const shellView = await screen.findByTestId("agent-shell-view");
+  expect(screen.queryByRole("tree", { name: "Agent tasks" })).toBeNull();
+  expect(chatTree.isConnected).toBe(true);
+
+  act(() => {
+    useProject.setState({ settings: { agents: { viewMode: "chat" } } as never });
+  });
+  expect(screen.getByRole("tree", { name: "Agent tasks" })).toBe(chatTree);
+  expect(shellView.isConnected).toBe(true);
+});
+
+it("switches view mode optimistically without mutating project settings and rolls back on failure", async () => {
+  const initialSettings = { agents: { viewMode: "chat" } } as never;
+  useProject.setState({ settings: initialSettings });
+  const settingsChangedSpy = vi.fn();
+  const unsub = useProject.subscribe((s, prev) => {
+    if (s.settings !== prev.settings) settingsChangedSpy();
+  });
+  let resolveSave!: (value: { status: "ok"; data: never }) => void;
+  const saveSpy = vi.spyOn(commands, "settingsSet").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSave = resolve as typeof resolveSave;
+      }),
+  );
+
+  try {
+    setup();
+    const pending = act(async () => {
+      const p = setAgentViewMode("shell");
+      // UI switches synchronously before IPC resolves, without churning useProject.settings.
+      expect(currentAgentViewMode()).toBe("shell");
+      expect(settingsChangedSpy).not.toHaveBeenCalled();
+      expect(consumeLocalSettingsWrite("agents.viewMode")).toBe(true);
+      resolveSave({ status: "ok", data: { agents: { viewMode: "shell" } } as never });
+      await p;
+    });
+    await pending;
+    expect(screen.getByTestId("agent-shell-view")).toBeVisible();
+    expect(settingsChangedSpy).not.toHaveBeenCalled();
+
+    saveSpy.mockResolvedValueOnce({ status: "error", error: { code: "io", message: "disk full" } } as never);
+    await expect(
+      act(async () => {
+        await setAgentViewMode("chat");
+      }),
+    ).rejects.toThrow();
+    expect(currentAgentViewMode()).toBe("shell");
+  } finally {
+    unsub();
+    saveSpy.mockRestore();
+    useProject.setState({ settings: { agents: { viewMode: "chat" } } as never });
   }
 });
 

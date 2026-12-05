@@ -14,7 +14,6 @@ import {
   sendShellInput,
   shellInput,
   shellRuntimeTerminal,
-  shellTabClosed,
   syncShellProject,
   useAgentShell,
 } from "./shellSessions";
@@ -30,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   termWrite: vi.fn(async () => {}),
   termResize: vi.fn(async () => {}),
   termKill: vi.fn(async () => {}),
+  factoryOpts: null as null | { onTitle?: (title: string) => void },
 }));
 const { spawn, externalSessions, termWrite, termResize, termKill } = mocks;
 
@@ -74,7 +74,10 @@ const terminal = vi.hoisted(() => ({
 
 vi.mock("@/workbench/contributions", async (original) => ({
   ...(await original<typeof import("@/workbench/contributions")>()),
-  embeddedTerminal: () => async () => terminal,
+  embeddedTerminal: () => async (_host: unknown, opts: unknown) => {
+    mocks.factoryOpts = opts as typeof mocks.factoryOpts;
+    return terminal;
+  },
   maybeEditorService: () => editor,
 }));
 
@@ -91,6 +94,7 @@ beforeEach(() => {
   termWrite.mockClear();
   termResize.mockClear();
   termKill.mockClear();
+  mocks.factoryOpts = null;
   localStorage.clear();
   for (const fn of Object.values(terminal)) if (typeof fn === "function") fn.mockClear();
   useAgents.setState({ providers: [] });
@@ -154,19 +158,6 @@ describe("agent shell sessions", () => {
     expect(useAgentShell.getState().activeId).toBe(first);
   });
 
-  it("ends the session when its editor tab closes, without closing it again", async () => {
-    settings({ shellAgent: "system" });
-    spawn.mockResolvedValue({ id: 6, program: "/bin/zsh", cwd: "/w", label: "System Shell" });
-
-    const id = createShellSession({ providerId: "system", command: null, args: [] });
-    await vi.waitFor(() => expect(useAgentShell.getState().sessions[0]?.status).toBe("running"));
-
-    shellTabClosed(shellInput(id));
-    expect(useAgentShell.getState().sessions).toEqual([]);
-    expect(termKill).toHaveBeenCalledWith(6);
-    expect(editor.closeInput).not.toHaveBeenCalled();
-  });
-
   it("kills the PTY on close and restarts with a new generation", async () => {
     settings({ shellAgent: "system" });
     spawn.mockResolvedValue({ id: 5, program: "/bin/zsh", cwd: "/w", label: "System Shell" });
@@ -184,6 +175,21 @@ describe("agent shell sessions", () => {
     expect(useAgentShell.getState().sessions).toEqual([]);
     expect(useAgentShell.getState().activeId).toBeNull();
     expect(terminal.dispose).toHaveBeenCalled();
+  });
+
+  it("names the session after the title its CLI sets", async () => {
+    settings({ shellAgent: "system" });
+    spawn.mockResolvedValue({ id: 71, program: "/usr/local/bin/claude", cwd: "/w", label: "Claude Code" });
+
+    createShellSession({ providerId: "claude", command: null, args: [] });
+    await vi.waitFor(() => expect(useAgentShell.getState().sessions[0]?.status).toBe("running"));
+
+    mocks.factoryOpts!.onTitle!("◐ Fix the shell gap");
+    expect(useAgentShell.getState().sessions[0]?.label).toBe("Fix the shell gap");
+
+    // A spinner frame or an empty title does not rename anything.
+    mocks.factoryOpts!.onTitle!("\u0000  ");
+    expect(useAgentShell.getState().sessions[0]?.label).toBe("Fix the shell gap");
   });
 
   it("falls back to the project root when the session's directory is gone", async () => {
@@ -216,6 +222,8 @@ describe("agent shell sessions", () => {
     await vi.waitFor(() => expect(useAgentShell.getState().sessions[0]?.status).toBe("running"));
     expect(await refreshProviderSessionId(id)).toBe(true);
     expect(useAgentShell.getState().sessions[0]?.providerSessionId).toBe("abc-123");
+    // The transcript's own title names the session, as it does for a chat task.
+    expect(useAgentShell.getState().sessions[0]?.label).toBe("Earlier work");
 
     syncShellProject(null);
     syncShellProject("/w");
@@ -312,17 +320,62 @@ describe("agent shell sessions", () => {
     expect(useAgentShell.getState().sessions).toHaveLength(1);
   });
 
-  it("forgets a session once its editor tab closes", async () => {
+  it("does not restore a session deleted from the list", async () => {
     useProject.setState({ project: { root: "/w" } as never });
     syncShellProject("/w");
     spawn.mockResolvedValue({ id: 31, program: "/bin/zsh", cwd: "/w", label: "System Shell" });
 
     const id = createShellSession({ providerId: "system", command: null, args: [] });
     await vi.waitFor(() => expect(useAgentShell.getState().sessions[0]?.status).toBe("running"));
-    shellTabClosed(shellInput(id));
+    closeShellSession(id);
 
     syncShellProject(null);
     syncShellProject("/w");
     expect(useAgentShell.getState().sessions).toEqual([]);
+  });
+
+  it("updates a claimed session's title when its transcript title changes and ignores generic OSC resets", async () => {
+    useProject.setState({ project: { root: "/w" } as never });
+    syncShellProject("/w");
+    spawn.mockResolvedValue({ id: 42, program: "/usr/local/bin/claude", cwd: "/w", label: "Claude Code" });
+    externalSessions.mockResolvedValueOnce([
+      {
+        provider: "claude",
+        sessionId: "sess-1",
+        title: "Fix shell gap",
+        cwd: "/w",
+        updatedMs: Date.now(),
+        inUse: true,
+      },
+    ]);
+
+    const id = createShellSession({ providerId: "claude", command: null, args: [] });
+    await vi.waitFor(() => expect(useAgentShell.getState().sessions[0]?.status).toBe("running"));
+    expect(await refreshProviderSessionId(id)).toBe(true);
+    expect(useAgentShell.getState().sessions[0]?.label).toBe("Fix shell gap");
+
+    // A generic OSC title from the CLI does not clobber the conversation title.
+    mocks.factoryOpts!.onTitle!("✳ Claude Code");
+    expect(useAgentShell.getState().sessions[0]?.label).toBe("Fix shell gap");
+
+    // Once the transcript updates to a new topic, refreshing updates the session title too.
+    externalSessions.mockResolvedValueOnce([
+      {
+        provider: "claude",
+        sessionId: "sess-1",
+        title: "Refactor terminal sizing",
+        cwd: "/w",
+        updatedMs: Date.now(),
+        inUse: true,
+      },
+    ]);
+    await refreshProviderSessionId(id);
+    expect(useAgentShell.getState().sessions[0]?.label).toBe("Refactor terminal sizing");
+
+    // Restoring the project keeps the conversation title instead of resetting to "Claude Code".
+    syncShellProject(null);
+    syncShellProject("/w");
+    await vi.waitFor(() => expect(useAgentShell.getState().sessions[0]?.status).toBe("running"));
+    expect(useAgentShell.getState().sessions[0]?.label).toBe("Refactor terminal sizing");
   });
 });

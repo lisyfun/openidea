@@ -13185,7 +13185,7 @@
   "Shell Mode Settings…": "Shell 模式设置…",
   "Agent shell sessions": "智能体 Shell 会话",
   "Exited": "已退出",
-  "Close Shell Tab": "关闭 Shell 标签页",
+  "Delete Shell Session": "删除 Shell 会话",
   "New Shell Session": "新建 Shell 会话",
   "Cannot start shell session": "无法启动 Shell 会话",
   "Open System Shell": "打开系统 Shell",

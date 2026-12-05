@@ -1,8 +1,9 @@
 /** Settings › Agents, with the defaults filled in. */
 import { useMemo } from "react";
+import { create } from "zustand";
 import type { AgentSettings, AgentViewMode } from "@/bindings";
 import { call, commands } from "@/platform/ipc";
-import { useProject } from "@/platform/project";
+import { noteLocalSettingsWrite, useProject } from "@/platform/project";
 
 export type ResolvedAgentSettings = Required<AgentSettings>;
 
@@ -73,14 +74,45 @@ export function resolveAgentSettings(s: AgentSettings | null | undefined): Resol
   };
 }
 
+/**
+ * Local view-mode override so toggling Chat ↔ Shell updates only the Agents tool window
+ * synchronously without replacing `useProject.settings` (which would re-apply keymaps,
+ * appearance CSS variables and 80+ project subscribers).
+ */
+const useViewModeOverride = create<{ mode: AgentViewMode | null }>(() => ({ mode: null }));
+let viewModeWriteSeq = 0;
+
+useProject.subscribe((state, prev) => {
+  if (state.settings !== prev.settings && useViewModeOverride.getState().mode !== null) {
+    useViewModeOverride.setState({ mode: null });
+  }
+});
+
+export function currentAgentViewMode(): AgentViewMode {
+  return useViewModeOverride.getState().mode ?? useProject.getState().settings?.agents?.viewMode ?? "chat";
+}
+
 export function useAgentSettings(): ResolvedAgentSettings {
   const s = useProject((p) => p.settings?.agents);
-  return useMemo(() => resolveAgentSettings(s), [s]);
+  const viewModeOverride = useViewModeOverride((v) => v.mode);
+  return useMemo(() => {
+    const resolved = resolveAgentSettings(s);
+    return viewModeOverride ? { ...resolved, viewMode: viewModeOverride } : resolved;
+  }, [s, viewModeOverride]);
 }
 
 /** Switches the Agents tool window between Chat Mode and Shell Mode (Settings › Agents › Shell Mode). */
 export async function setAgentViewMode(mode: AgentViewMode): Promise<void> {
-  useProject.setState({
-    settings: await call(commands.settingsSet("global", "agents.viewMode", JSON.stringify(mode))),
-  });
+  const prev = useViewModeOverride.getState().mode;
+  const seq = ++viewModeWriteSeq;
+  useViewModeOverride.setState({ mode });
+  noteLocalSettingsWrite("agents.viewMode");
+  try {
+    await call(commands.settingsSet("global", "agents.viewMode", JSON.stringify(mode)));
+  } catch (error) {
+    if (viewModeWriteSeq === seq) {
+      useViewModeOverride.setState({ mode: prev });
+    }
+    throw error;
+  }
 }

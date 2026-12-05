@@ -12,7 +12,7 @@ import { LOCALES } from "@/platform/i18n";
 import { installMonoStack } from "@/platform/fonts";
 import { isTauri, onIdeEvent } from "@/platform/ipc";
 import { applyKeymapSettings } from "@/platform/keymap";
-import { loadSettings, useProject } from "@/platform/project";
+import { consumeLocalSettingsWrite, loadSettings, useProject } from "@/platform/project";
 import {
   applyAppearanceOptions,
   applyLigatures,
@@ -59,7 +59,8 @@ export function trackRuntimeSettings(): () => void {
   const unsubs = [
     useProject.subscribe((s) => run(s.settings)),
     // One Apply writes several keys: re-read once.
-    onIdeEvent("settingsChanged", () => {
+    onIdeEvent("settingsChanged", (e) => {
+      if (e?.key && consumeLocalSettingsWrite(e.key)) return;
       clearTimeout(reload);
       reload = setTimeout(() => void loadSettings().catch((e) => console.warn("cannot reload settings", e)), 30);
     }),

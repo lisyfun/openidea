@@ -1,7 +1,8 @@
 /**
  * Shell Mode's page: launches interactive AI agent CLIs and shells. Each session
- * opens as an editor tab in the main window (`AgentShellEditor`); this page only
- * lists the live ones and focuses their tab.
+ * opens as an editor tab in the main window (`AgentShellEditor`); this page lists
+ * the live ones, focuses their tab, and deletes a session (ending its PTY) — closing
+ * the tab alone keeps the process running.
  */
 import clsx from "clsx";
 import { useMemo, useRef, useState } from "react";
@@ -122,56 +123,44 @@ export function AgentShellView() {
         />
       ) : (
         <div className={styles.list} role="list" aria-label={tx("Agent shell sessions")}>
-          {sessions.map((session) => {
-            const tooltip = session.program ? `${session.label} (${session.program})` : session.label;
-            return (
-              <div key={session.id} className={styles.sessionRow} role="listitem" data-session-id={session.id}>
-                <button
-                  type="button"
-                  className={styles.sessionSelect}
-                  title={tooltip}
-                  onClick={() => selectShellSession(session.id)}
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      closeShellSession(session.id);
+          {sessions.map((session) => (
+            <div key={session.id} className={styles.sessionRow} role="listitem" data-session-id={session.id}>
+              <button
+                type="button"
+                className={styles.sessionSelect}
+                title={session.label}
+                onClick={() => selectShellSession(session.id)}
+              >
+                {session.status === "starting" ? <Spinner size={12} /> : <Icon name={shellIcon(session)} size={14} />}
+                <span className={styles.tabLabel}>{session.label}</span>
+                {session.status === "exited" && (
+                  <span
+                    className={clsx(styles.tabStatusDot, styles.statusExited)}
+                    aria-label={tx("Exited")}
+                    title={
+                      session.exitCode == null ? tx("Process exited") : tx`Process exited with code ${session.exitCode}`
                     }
-                  }}
-                >
-                  {session.status === "starting" ? <Spinner size={12} /> : <Icon name={shellIcon(session)} size={14} />}
-                  <span className={styles.tabLabel}>{session.label}</span>
-                  {session.program && <span className={styles.sessionProgram}>{session.program}</span>}
-                  {session.status === "exited" && (
-                    <span
-                      className={clsx(styles.tabStatusDot, styles.statusExited)}
-                      aria-label={tx("Exited")}
-                      title={
-                        session.exitCode == null
-                          ? tx("Process exited")
-                          : tx`Process exited with code ${session.exitCode}`
-                      }
-                    />
-                  )}
-                  {session.status === "error" && (
-                    <span
-                      className={clsx(styles.tabStatusDot, styles.statusError)}
-                      aria-label={tx("Error")}
-                      title={session.error ?? undefined}
-                    />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className={styles.tabClose}
-                  aria-label={tx("Close Shell Tab")}
-                  {...tooltipAttrs(tx("Close Shell Tab"), undefined, true)}
-                  onClick={() => closeShellSession(session.id)}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              </div>
-            );
-          })}
+                  />
+                )}
+                {session.status === "error" && (
+                  <span
+                    className={clsx(styles.tabStatusDot, styles.statusError)}
+                    aria-label={tx("Error")}
+                    title={session.error ?? undefined}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                className={styles.tabClose}
+                aria-label={tx("Delete Shell Session")}
+                {...tooltipAttrs(tx("Delete Shell Session"), undefined, true)}
+                onClick={() => closeShellSession(session.id)}
+              >
+                <Icon name="trash" size={12} />
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>
