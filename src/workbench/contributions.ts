@@ -1073,6 +1073,11 @@ export interface EmbeddedTerminalOptions {
   interactive?: boolean;
   /** Optional live PTY id getter for image/file paste via `term_store_image`. */
   clipboardTarget?: () => TerminalId | string | null;
+  /**
+   * The title the program in the terminal sets for its window (OSC 0 / OSC 2), when the
+   * terminal handles it: interactive CLIs rename themselves as they work.
+   */
+  onTitle?(title: string): void;
 }
 
 export type EmbeddedTerminalFactory = (

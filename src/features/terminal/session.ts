@@ -62,7 +62,7 @@ import {
   MIN_CONTRAST_RATIO,
 } from "./theme";
 import { wheelZoomStep } from "@/platform/wheelZoom";
-import { createXterm } from "./xterm";
+import { attachConnectedMeasureCanvases, createXterm } from "./xterm";
 
 export const ACTIVE_SEARCH_DECORATION_CLASS = "xterm-find-active-result-decoration";
 
@@ -753,6 +753,7 @@ export class TerminalSession {
     screen.style.height = "100%";
     root.append(style, screen);
     this.term.open(screen);
+    attachConnectedMeasureCanvases(this.term);
     installDomRowCache(this.term);
     this.opened = true;
     remeasureWhenFontsLoad(
