@@ -82,7 +82,8 @@ pub fn load(root: &Path, cache: &Path, settings: &Settings) -> BuildModel {
         let mvn = ide_sdk::apply::maven_command(root, settings);
         let options = ide_sdk::apply::maven_options(root, settings);
         for p in &mut m.projects {
-            p.env = ide_sdk::apply::maven_build_env(root, settings, p.java_version);
+            // Per module: a reactor can mix Java versions, and each module builds with its own.
+            p.env = ide_sdk::apply::maven_build_env_for(root, &root.join(&p.dir), settings, p.java_version);
             if let Some(mvn) = &mvn {
                 p.command = mvn.to_string_lossy().into_owned();
             }

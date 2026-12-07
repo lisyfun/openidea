@@ -56,6 +56,41 @@ fn maven_resources_select_projects_by_coordinates_not_by_basedir() {
 }
 
 #[test]
+fn a_module_compiles_with_its_own_reactor_environment() {
+    // A reactor mixing Java versions: the aggregator targets 8 while `app` targets 21, and
+    // each project's env carries the JDK of its own version.
+    let root = Path::new("/work");
+    let project = |dir: &str, artifact: &str, java_home: &str| maven::MavenProject {
+        dir: dir.into(),
+        group_id: "t".into(),
+        artifact_id: artifact.into(),
+        env: [("JAVA_HOME".to_string(), java_home.to_string())].into(),
+        ..Default::default()
+    };
+    let model = BuildModel {
+        maven: Some(maven::MavenModel {
+            projects: vec![project("", "root", "/jdk8"), project("app", "app", "/jdk21")],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let maven = model.maven.as_ref().unwrap();
+    let top = Reactor::Maven(&maven.projects[0]);
+    let at = |dir: &str, artifact: &str| ProjectModel {
+        dir: root.join(dir),
+        group_id: "t".into(),
+        artifact_id: artifact.into(),
+        ..Default::default()
+    };
+    assert_eq!(module_env(&model, root, top, &at("app", "app"))["JAVA_HOME"], "/jdk21");
+    // Maven may report the basedir in another spelling (Windows drive case, links): the
+    // coordinates still find the module.
+    assert_eq!(module_env(&model, root, top, &at("elsewhere/app", "app"))["JAVA_HOME"], "/jdk21");
+    // A project the model does not name builds with the reactor top's environment.
+    assert_eq!(module_env(&model, root, top, &at("lib", "lib"))["JAVA_HOME"], "/jdk8");
+}
+
+#[test]
 fn maven_compile_goal_overrides_apply_to_cached_models_and_can_be_removed() {
     let goal = "org.apache.maven.plugins:maven-jar-plugin:jar";
     let project = ProjectModel {

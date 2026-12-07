@@ -859,6 +859,61 @@ fn maven_runner_jre_overrides_the_project_jdk() {
     }
 }
 
+/// A reactor mixing Java versions: a module compiles with the JDK of its own `release`, even
+/// when the project JDK (or the aggregator's) is older. Before, javac fell back to its own
+/// `-source` and compiled Java 21 syntax at 1.8.
+#[test]
+fn a_module_compiles_with_the_jdk_of_its_own_java_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(tmp.path()).unwrap();
+    for name in ["jdk8", "service"] {
+        fake_jdk(&root.join(name));
+    }
+    // `fake_jdk` writes Java 17; make the project JDK too old for a Java 21 module.
+    std::fs::write(root.join("jdk8/release"), "JAVA_VERSION=\"1.8.0_392\"\n").unwrap();
+    std::fs::create_dir_all(root.join("service")).unwrap();
+
+    let mut settings = Settings::default();
+    settings.languages.java.jdk = "jdk8".into();
+    let installed = crate::java::installed_jdks();
+    let newer = crate::java::pick_jdk(&installed, Some(21))
+        .filter(|jdk| jdk.major >= 21 && jdk.home.join("bin").join(exe("javac")).is_file())
+        .cloned();
+    // No JDK 21 installed: the configured one stays (the build reports it then).
+    let expected = newer.map(|jdk| jdk.home).unwrap_or_else(|| root.join("jdk8"));
+    assert_eq!(crate::apply::maven_build_env(&root, &settings, Some(21))["JAVA_HOME"], expected.to_string_lossy());
+    // A JDK that can compile the module is not replaced.
+    assert_eq!(
+        crate::apply::maven_build_env(&root, &settings, Some(8))["JAVA_HOME"],
+        root.join("jdk8").to_string_lossy()
+    );
+}
+
+/// Auto resolves a module's own pin: a monorepo can pin a JDK per service, and the project
+/// root's pin (or the global one) would otherwise hide it.
+#[test]
+fn auto_resolves_a_module_pinned_jdk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(tmp.path()).unwrap();
+    let module = root.join("service");
+    std::fs::create_dir_all(&module).unwrap();
+    for name in ["jdk-project", "jdk-service"] {
+        fake_jdk(&root.join(name));
+    }
+    let pin = |dir: &Path| format!("[tools]\njava = \"path:{}\"\n", dir.display());
+    std::fs::write(root.join("mise.toml"), pin(&root.join("jdk-project"))).unwrap();
+    std::fs::write(module.join("mise.toml"), pin(&root.join("jdk-service"))).unwrap();
+
+    let auto = Settings::default();
+    assert_eq!(crate::apply::module_jdk(&root, &module, &auto).map(|j| j.home), Some(root.join("jdk-service")));
+    assert_eq!(crate::apply::module_jdk(&root, &root, &auto).map(|j| j.home), Some(root.join("jdk-project")));
+
+    // An explicit project JDK wins over every pin.
+    let mut explicit = auto.clone();
+    explicit.languages.java.jdk = "jdk-project".into();
+    assert_eq!(crate::apply::module_jdk(&root, &module, &explicit).map(|j| j.home), Some(root.join("jdk-project")));
+}
+
 /// #2433: a `JAVA_HOME` an IDE-generated build-tool configuration carries came from Settings, so
 /// a corrected setting reaches the next run — also when an older version baked the value into a
 /// temporary configuration (and persisted it). A configuration of the user's own keeps its

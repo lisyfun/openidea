@@ -253,17 +253,30 @@ fn jdk_setting(root: &Path, value: &str) -> Option<Result<crate::java::Jdk, Path
 pub fn project_jdk(root: &Path, s: &Settings) -> Option<crate::java::Jdk> {
     match jdk_setting(root, &s.languages.java.jdk) {
         Some(jdk) => jdk.inspect_err(|p| tracing::warn!("project JDK {}", not_a_jdk(p))).ok(),
-        None => pinned::pinned_install(root, Tool::Java).and_then(|(dir, _)| pinned::jdk_in_install(&dir)),
+        None => pinned_jdk(root),
     }
 }
 
+/// The JDK `dir` pins for mise / asdf: its closest config file up the tree, then the global one.
+fn pinned_jdk(dir: &Path) -> Option<crate::java::Jdk> {
+    pinned::pinned_install(dir, Tool::Java).and_then(|(install, _)| pinned::jdk_in_install(&install))
+}
+
 /// Module-specific JDK from `projectStructure.modules`, falling back to [`project_jdk`].
+///
+/// With Auto (`languages.java.jdk` empty) the module's own pin wins: a monorepo can pin a JDK
+/// per service (`service/mise.toml`), which the project root's pin would otherwise hide.
 pub fn module_jdk(root: &Path, module: &Path, s: &Settings) -> Option<crate::java::Jdk> {
     let module_cfg = s.project_structure.module_settings(root, module);
     if let Some(cfg) = module_cfg
         && let Some(jdk) = jdk_setting(root, &cfg.jdk)
     {
         return jdk.inspect_err(|p| tracing::warn!("module JDK {}", not_a_jdk(p))).ok();
+    }
+    if non_empty(&s.languages.java.jdk).is_none()
+        && let Some(jdk) = pinned_jdk(module)
+    {
+        return Some(jdk);
     }
     project_jdk(root, s)
 }
@@ -303,20 +316,46 @@ fn not_a_jdk(p: &Path) -> String {
     }
 }
 
-/// Maven runner JRE, falling back to the project JDK and then the POM's Java version.
+/// Maven runner JRE, falling back to the module's JDK and then the POM's Java version.
 pub fn maven_jdk(root: &Path, s: &Settings, release: Option<u32>) -> Option<crate::java::Jdk> {
-    match jdk_setting(root, &s.languages.java.maven.runner_jre) {
+    maven_jdk_for(root, root, s, release)
+}
+
+/// [`maven_jdk`] for the module at `module`. A reactor can mix Java versions (its aggregator
+/// on 8, a module on 21), and a JDK older than the module's `release` cannot compile it: javac
+/// silently falls back to its own `-source`, compiling at the wrong level. So a newer installed
+/// JDK wins over the configured one there.
+pub fn maven_jdk_for(root: &Path, module: &Path, s: &Settings, release: Option<u32>) -> Option<crate::java::Jdk> {
+    let configured = match jdk_setting(root, &s.languages.java.maven.runner_jre) {
         Some(jdk) => jdk.inspect_err(|p| tracing::warn!("Maven runner JRE {}", not_a_jdk(p))).ok(),
-        None => project_jdk(root, s).or_else(|| {
-            let installed = crate::java::installed_jdks();
-            release.and_then(|r| crate::java::pick_jdk(&installed, Some(r))).cloned()
-        }),
+        None => module_jdk(root, module, s),
+    };
+    let older_than = |jdk: &crate::java::Jdk| release.is_some_and(|release| jdk.major < release);
+    if let Some(jdk) = configured.as_ref().filter(|jdk| !older_than(jdk)) {
+        return Some(jdk.clone());
     }
+    let installed = crate::java::installed_jdks();
+    release
+        .and_then(|release| crate::java::pick_jdk(&installed, Some(release)))
+        // A standalone JRE has no javac; only a JDK can replace the configured one.
+        .filter(|jdk| !older_than(jdk) && jdk.home.join("bin").join(exe("javac")).is_file())
+        .cloned()
+        .or(configured)
 }
 
 /// Default environment shared by Maven sync, builds and run configurations.
 pub fn maven_build_env(root: &Path, s: &Settings, release: Option<u32>) -> std::collections::BTreeMap<String, String> {
-    maven_jdk(root, s, release)
+    maven_build_env_for(root, root, s, release)
+}
+
+/// [`maven_build_env`] for the module at `module`, whose own JDK and Java version apply.
+pub fn maven_build_env_for(
+    root: &Path,
+    module: &Path,
+    s: &Settings,
+    release: Option<u32>,
+) -> std::collections::BTreeMap<String, String> {
+    maven_jdk_for(root, module, s, release)
         .map(|jdk| std::collections::BTreeMap::from([("JAVA_HOME".into(), jdk.home.to_string_lossy().into_owned())]))
         .unwrap_or_default()
 }

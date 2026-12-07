@@ -538,13 +538,6 @@ impl Reactor<'_> {
         }
     }
 
-    fn env(&self) -> &BTreeMap<String, String> {
-        match self {
-            Reactor::Maven(top) => &top.env,
-            Reactor::Gradle(g) => &g.env,
-        }
-    }
-
     fn system(&self) -> BuildSystem {
         match self {
             Reactor::Maven(_) => BuildSystem::Maven,
@@ -1345,7 +1338,8 @@ impl JavaBuild<'_> {
         let sources = java_sources(set, cancel)?;
         let config = set.compiler.clone().unwrap_or_default();
         let release = config.release.as_deref().or(config.source.as_deref()).and_then(feature);
-        let java_home = self.java_home(top, &config, release)?;
+        let env = module_env(self.model, self.root, top, project);
+        let java_home = self.java_home(env, &config, release)?;
         let generated_dir = generated_dir(dir, project, test);
         let classpath: Vec<PathBuf> = if test {
             std::iter::once(project.main.output.clone()).chain(set.classpath.iter().cloned()).collect()
@@ -1386,16 +1380,21 @@ impl JavaBuild<'_> {
         Ok(outcome.failed)
     }
 
-    /// The JDK compiling a source set: the compiler plugin's forked `executable`, else Maven's
-    /// `JAVA_HOME`, else one for the release.
-    fn java_home(&self, top: Reactor, config: &CompilerConfig, release: Option<u32>) -> IdeResult<PathBuf> {
+    /// The JDK compiling a source set: the compiler plugin's forked `executable`, else the
+    /// module's own `JAVA_HOME`, else one for the release.
+    fn java_home(
+        &self,
+        env: &BTreeMap<String, String>,
+        config: &CompilerConfig,
+        release: Option<u32>,
+    ) -> IdeResult<PathBuf> {
         if config.fork == Some(true)
             && let Some(home) = config.executable.as_deref().map(Path::new).and_then(|e| e.parent()?.parent())
             && home.join("bin").is_dir()
         {
             return Ok(home.to_path_buf());
         }
-        if let Some(home) = top.env().get("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir()) {
+        if let Some(home) = env.get("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir()) {
             return Ok(home);
         }
         (self.jdk)(release).ok_or_else(|| {
@@ -1405,6 +1404,32 @@ impl JavaBuild<'_> {
             })
         })
     }
+}
+
+/// The environment a module compiles with. A Maven reactor can mix Java versions (its
+/// aggregator on 8 with a module on 21), and every project carries the `JAVA_HOME` of its own
+/// version; the reactor top's is the fallback for a module the model does not name.
+fn module_env<'a>(
+    model: &'a BuildModel,
+    root: &Path,
+    top: Reactor<'a>,
+    project: &ProjectModel,
+) -> &'a BTreeMap<String, String> {
+    let top_project = match top {
+        Reactor::Gradle(g) => return &g.env,
+        Reactor::Maven(top_project) => top_project,
+    };
+    let Some(maven) = model.maven.as_ref() else { return &top_project.env };
+    let own = maven
+        .projects
+        .iter()
+        .find(|p| subdir(root, &p.dir).as_path() == project.dir.as_path())
+        // Maven reports basedirs in its own spelling (drive-letter case, separators, links),
+        // which need not equal the opened folder's; the coordinates always match.
+        .or_else(|| {
+            maven.projects.iter().find(|p| p.group_id == project.group_id && p.artifact_id == project.artifact_id)
+        });
+    own.map_or(&top_project.env, |p| &p.env)
 }
 
 /// The source sets a launch of `target` needs, dependencies first: its main classes (and
