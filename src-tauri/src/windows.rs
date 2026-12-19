@@ -656,13 +656,6 @@ impl WindowsState {
         self.pending(label).is_some_and(|l| l.project.is_some() || l.remote.is_some())
     }
 
-    /// Whether `label` has a pending or in-flight launch that has not completed yet.
-    #[cfg(any(target_os = "macos", test))]
-    pub fn is_opening(&self, label: &str) -> bool {
-        self.pending(label)
-            .is_some_and(|l| l.project.is_some() || l.remote.is_some() || !l.files.is_empty() || l.diff.is_some())
-    }
-
     /// Whether the window `label` starts directly with a project, remote connection, file or diff
     /// rather than the small Welcome screen.
     pub fn opens_workspace(&self, label: &str) -> bool {

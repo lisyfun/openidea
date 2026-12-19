@@ -413,10 +413,6 @@ export const commands = {
 	agentSwarmStop: (swarm: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_swarm_stop", { swarm })),
 	/**  Switches a swarm member's model, effort, or agent in place while keeping its conversation. */
 	agentSwarmSwitchModel: (swarm: string, member: string, agent: string | null, model: string | null, effort: string | null, reason: string | null) => typedError<string, IdeError>(__TAURI_INVOKE("agent_swarm_switch_model", { swarm, member, agent, model, effort, reason })),
-	/**  Explicit, potentially billable test of one model. */
-	agentTestModel: (service: AiService, model: AiModel) => typedError<null, IdeError>(__TAURI_INVOKE("agent_test_model", { service, model })),
-	/**  Lists models without sending a prompt or saving edits. */
-	agentTestModelService: (service: AiService) => typedError<string[], IdeError>(__TAURI_INVOKE("agent_test_model_service", { service })),
 	/**
 	 *  Starts an interactive AI agent CLI, custom command, or system shell in an IDE-managed PTY
 	 *  for the Agents tool window's Shell mode, streaming output and exit code on `on_event`.
@@ -427,6 +423,10 @@ export const commands = {
 	 *  3. Explicit `provider_id`, or when both `command` and `provider_id` are omitted: `agents.shellCommand`, else `agents.shellAgent`, else the first installed agent.
 	 */
 	agentTerminalSpawn: (providerId: string | null, command: string | null, args: string[], cwd: string | null, cols: number, rows: number, onEvent: Channel<AgentTerminalEvent>) => typedError<AgentTerminalInfo, IdeError>(__TAURI_INVOKE("agent_terminal_spawn", { providerId, command, args, cwd, cols, rows, onEvent })),
+	/**  Explicit, potentially billable test of one model. */
+	agentTestModel: (service: AiService, model: AiModel) => typedError<null, IdeError>(__TAURI_INVOKE("agent_test_model", { service, model })),
+	/**  Lists models without sending a prompt or saving edits. */
+	agentTestModelService: (service: AiService) => typedError<string[], IdeError>(__TAURI_INVOKE("agent_test_model_service", { service })),
 	/**
 	 *  Undo Accept: puts back the bytes `agent_accept_changes` replaced in the local checkout,
 	 *  leaving untouched any file edited by the user afterwards.
@@ -6699,6 +6699,9 @@ export type AgentUsage = {
 	cost?: AgentCost | null,
 };
 
+/**  How the Agents tool window opens: structured conversation or interactive CLI terminal. */
+export type AgentViewMode = "chat" | "shell";
+
 export type AiCatalog = {
 	revision: string,
 	services: AiService[],
@@ -6737,8 +6740,6 @@ export type AiService = {
 	apiKey: string | null,
 	hasKey: boolean,
 };
-/**  How the Agents tool window opens: structured conversation or interactive CLI terminal. */
-export type AgentViewMode = "chat" | "shell";
 
 export type AmendTarget = {
 	commit: string,

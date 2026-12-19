@@ -198,6 +198,7 @@ export function installTerminalKeys(target: Window = window): () => void {
     const owner = session ?? embedded;
     if (!owner) return;
     const isToolWindowSession = !!session && !rt.isCliSession(session);
+    const inEditorTab = !!session && rt.isCliSession(session);
     // Run Highlighted Command takes its key (⌘↩) only with a recognised command typed; otherwise
     // the key reaches the shell or program as before. Set here, just before the keymap looks.
     const stroke = strokeOf(e);

@@ -424,7 +424,7 @@ async function claimPendingSessions() {
 
   let rows: ExternalSession[];
   try {
-    rows = await call(commands.agentExternalSessions());
+    rows = await call(commands.agentExternalSessions("project"));
   } catch {
     return;
   }

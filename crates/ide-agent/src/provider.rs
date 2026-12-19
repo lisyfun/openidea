@@ -3024,10 +3024,12 @@ github.com
             managed_cli: None,
             args: vec!["-p".into(), "work".into(), "--acp".into(), "--profile".into(), "acp".into()],
             additional_args_len: 0,
+            service: None,
             env: vec![("MY_TOKEN".into(), "abc".into())],
             login_hint: String::new(),
             source: AgentSource::Custom,
             base: None,
+            icon: IconFiles::default(),
         };
         let launch = spec.shell_launch(dir.path()).unwrap();
         assert_eq!(launch.program, my_bin);

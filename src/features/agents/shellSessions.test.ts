@@ -214,7 +214,9 @@ describe("agent shell sessions", () => {
         title: "Earlier work",
         cwd: "/w",
         updatedMs: Date.now(),
+        createdMs: Date.now(),
         inUse: true,
+        forkable: false,
       },
     ]);
 
@@ -243,7 +245,9 @@ describe("agent shell sessions", () => {
         title: "Other project",
         cwd: "/other",
         updatedMs: Date.now(),
+        createdMs: Date.now(),
         inUse: true,
+        forkable: false,
       },
     ]);
 
@@ -345,7 +349,9 @@ describe("agent shell sessions", () => {
         title: "Fix shell gap",
         cwd: "/w",
         updatedMs: Date.now(),
+        createdMs: Date.now(),
         inUse: true,
+        forkable: false,
       },
     ]);
 
@@ -366,7 +372,9 @@ describe("agent shell sessions", () => {
         title: "Refactor terminal sizing",
         cwd: "/w",
         updatedMs: Date.now(),
+        createdMs: Date.now(),
         inUse: true,
+        forkable: false,
       },
     ]);
     await refreshProviderSessionId(id);
